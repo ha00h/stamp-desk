@@ -14,7 +14,7 @@
     padding:0 8px;margin-left:8px;transform:rotate(-3deg);font-size:15px;vertical-align:middle}
   header p{margin:4px 0 0;opacity:.75;font-size:14px}
   .summary{font-size:13px;opacity:.85;text-align:right;max-width:420px}
-  .bar{padding:14px 28px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .bar{padding:14px 28px;display:flex;justify-content:flex-end;align-items:center}
   button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:14px}
   button:hover{border-color:var(--ink)}
   button.primary{background:var(--ink);color:#f7f2e7;border-color:var(--ink);font-weight:600}
@@ -80,15 +80,11 @@
 <div id="view-inbox" class="view active">
 
 <div class="bar">
-  <button class="primary" onclick="burst(12)">밤사이 문의 받기 (12건)</button>
-  <button onclick="burst(100)">폭주 모드 (100건)</button>
-  <button onclick="runPipeline()">AI 처리안 만들기</button>
-  <button onclick="demoPrepare()">데모 준비 (초기화+카드 생성)</button>
   <div class="filters" id="filters">
     <button data-risk="" onclick="load('')">전체</button>
-    <button data-risk="yellow" onclick="load('yellow')">승인 대기</button>
     <button data-risk="green" onclick="load('green')">자동 처리</button>
-    <button data-risk="red" onclick="load('red')">사람 넘김</button>
+    <button data-risk="yellow" onclick="load('yellow')">승인 대기</button>
+    <button data-risk="red" onclick="load('red')">담당자 확인</button>
   </div>
 </div>
 <main>
@@ -99,12 +95,20 @@
 </div>
 <div id="view-metrics" class="view"><div class="panel" id="metricsPanel">불러오는 중…</div></div>
 <div id="view-products" class="view"><div class="panel" id="productsPanel">불러오는 중…</div></div>
-<div id="view-admin" class="view"><div class="panel" id="adminPanel">불러오는 중…</div></div>
+<div id="view-admin" class="view">
+<div class="panel"><h3>데모 도구</h3>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+  <button class="primary" onclick="burst(12)">밤사이 문의 받기 (12건)</button>
+  <button onclick="burst(100)">폭주 모드 (100건)</button>
+  <button onclick="runPipeline()">AI 처리안 만들기</button>
+  <button onclick="demoPrepare()">데모 준비 (초기화+카드 생성)</button>
+</div></div>
+<div class="panel" id="adminPanel">불러오는 중…</div></div>
 </div>
 </div>
 <script>
 const $=id=>document.getElementById(id);
-const RISK={green:'자동 처리',yellow:'승인 대기',red:'사람 넘김'};
+const RISK={green:'자동 처리',yellow:'승인 대기',red:'담당자 확인'};
 const CAT={delivery:'배송',exchange:'교환',refund:'환불',product:'상품',other:'기타'};
 async function api(path,opts){const r=await fetch(path,opts);return r.json()}
 async function burst(n){await api('/simulator/burst',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:n})});await runPipeline()}
