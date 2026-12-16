@@ -74,7 +74,7 @@ def process(db, inquiry_id):
         if "주소" in inquiry["body"]:
             actions = [{"tool": "change_address"}]
     order = db.one("SELECT * FROM shop_order WHERE id=?", (inquiry["order_id"],)) if inquiry["order_id"] else None
-    amount = order["amount"] if order and category in ("refund", "exchange") else 0
+    amount = order["amount"] if order and category == "refund" else 0
     plan = service.create_plan(db, inquiry_id, reply, actions,
                                [d["id"] for d in evidence], model=model, amount=amount)
     db.execute("UPDATE plan SET latency_ms=? WHERE id=?", (int((time.time() - started) * 1000), plan["id"]))
