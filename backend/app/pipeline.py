@@ -62,12 +62,24 @@ def process(db, inquiry_id):
     """Full pipeline for one inquiry. Returns created plan."""
     started = time.time()
     inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
-    category, urgency, model, secondary = classify(inquiry["body"])
+    history = db.all("""SELECT i.body, p.reply_draft FROM inquiry i
+                        LEFT JOIN plan p ON p.inquiry_id=i.id
+                        WHERE i.customer_ref=? AND i.id!=? AND i.created_at<?
+                        ORDER BY i.created_at DESC LIMIT 3""",
+                     (inquiry["customer_ref"], inquiry_id, inquiry["created_at"]))
+    context = ""
+    if history:
+        lines = []
+        for h in reversed(history):
+            lines.append(f"고객: {h['body']}")
+            if h["reply_draft"]: lines.append(f"상담원: {h['reply_draft']}")
+        context = "이전 대화:\n" + "\n".join(lines) + "\n"
+    category, urgency, model, secondary = classify(context + "현재 문의: " + inquiry["body"] if context else inquiry["body"])
     db.execute("UPDATE inquiry SET category=?, urgency=?, status='classifying' WHERE id=?",
                (category, urgency, inquiry_id))
     evidence = rag(db, inquiry["body"])
     evidence_text = "\n".join(f"[{d['title']}] {d['body']}" for d in evidence)
-    out = llm.chat_json(_prompts()["plan"], f"문의: {inquiry['body']}\n분류: {category}" + (f" + {secondary}" if secondary else "") + f"\n근거 문서:\n{evidence_text}",
+    out = llm.chat_json(_prompts()["plan"], f"{context}문의: {inquiry['body']}\n분류: {category}" + (f" + {secondary}" if secondary else "") + f"\n근거 문서:\n{evidence_text}",
         PLAN_SCHEMA)
     if out and out.get("actions") is not None:
         reply, actions = out["reply_draft"], out["actions"]
