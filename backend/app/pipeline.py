@@ -19,7 +19,10 @@ RULES = [("refund", ["환불"]), ("exchange", ["교환", "누락", "휘어", "�
          ("delivery", ["배송", "언제 와", "주소", "늦"]), ("product", ["재고", "몇 명", "호환", "시간"])]
 
 def classify(body):
-    out = llm.chat_json("쇼핑몰 문의를 분류해 JSON으로만 답하라.", body, CLASSIFY_SCHEMA)
+    out = llm.chat_json(
+        "쇼핑몰 문의를 분류해 JSON으로만 답하라. 배송 조회·주소 변경·배송 지연은 delivery, "
+        "교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환 질문은 product.",
+        body, CLASSIFY_SCHEMA)
     if out and out.get("category") in CATEGORIES:
         return out["category"], out.get("urgency", "normal"), "local-qwen"
     for category, keywords in RULES:
@@ -57,7 +60,9 @@ def process(db, inquiry_id):
     evidence = rag(db, inquiry["body"])
     evidence_text = "\n".join(f"[{d['title']}] {d['body']}" for d in evidence)
     out = llm.chat_json(
-        "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하고, 허용 도구 안에서만 행동을 계획하라.",
+        "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하라. 행동은 분류에 맞게 하나만 골라라: "
+        "delivery 조회는 lookup_delivery, 주소 변경은 change_address, exchange는 create_exchange, "
+        "refund는 create_refund, product는 check_stock. 답변은 2문장 이내로 짧게.",
         f"문의: {inquiry['body']}\n분류: {category}\n근거 문서:\n{evidence_text}",
         PLAN_SCHEMA)
     if out and out.get("actions") is not None:
