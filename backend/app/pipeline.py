@@ -60,9 +60,9 @@ def process(db, inquiry_id):
     evidence = rag(db, inquiry["body"])
     evidence_text = "\n".join(f"[{d['title']}] {d['body']}" for d in evidence)
     out = llm.chat_json(
-        "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하라. 행동은 분류에 맞게 하나만 골라라: "
+        "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하라. 답변은 반드시 올바른 한국어로만 작성하고, 외국어·깨진 글자를 섞지 마라. 행동은 분류에 맞게 하나만 골라라: "
         "delivery 조회는 lookup_delivery, 주소 변경은 change_address, exchange는 create_exchange, "
-        "refund는 create_refund, product는 check_stock. 답변은 2문장 이내로 짧게.",
+        "refund는 create_refund, product는 check_stock. 답변은 반드시 올바른 한국어로만, 맞춤법을 정확히 지켜 2문장 이내로 짧게 써라. ",
         f"문의: {inquiry['body']}\n분류: {category}\n근거 문서:\n{evidence_text}",
         PLAN_SCHEMA)
     if out and out.get("actions") is not None:

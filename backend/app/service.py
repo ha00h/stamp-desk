@@ -20,6 +20,8 @@ def guardrail(db, inquiry, actions, evidence_ids, amount=0):
     unknown = [t for t in tools if t not in ALLOWED_TOOLS]
     if unknown:
         return "red", [f"허용되지 않은 도구: {', '.join(unknown)}"]
+    if inquiry.get("category") == "exchange" and any(k in inquiry["body"] for k in ["한 달 전", "두 달 전", "작년", "몇 달 전"]):
+        return "red", [f"교환 기간({pol['exchange_window_days']}일) 초과로 추정 → 정책 밖, 사람에게 넘김"]
     hit = [k for k in pol["escalate_keywords"] if k in inquiry["body"]]
     if hit:
         return "red", [f"위험 키워드 포함: {', '.join(hit)} → 사람에게 넘김"]
