@@ -102,6 +102,8 @@ def inbox(db, risk=None):
     params = ()
     if risk:
         sql += " AND p.risk_level=?"; params = (risk,)
+        if risk == "yellow":
+            sql += " AND i.status='awaiting_approval'"
     return db.all(sql + " ORDER BY i.created_at DESC", params)
 
 def metrics(db):
