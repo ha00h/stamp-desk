@@ -29,6 +29,8 @@ def _non_korean(db, reply):
     text = reply
     for row in db.all("SELECT name FROM product"):
         text = text.replace(row["name"], "")
+    for term in _prompts().get("allowed_terms", []):
+        text = text.replace(term, "")
     return bool(re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", text))
 
 def classify(body):
