@@ -43,9 +43,10 @@
 <div id="detail"></div>
 <div id="cartBar"></div>
 <script>
-async function render(list){
-  document.getElementById('grid').innerHTML=list.map(p=>`
-    <div class="card"><h3>${p.name}</h3>
+let currentList=[];
+async function render(list){ currentList=list;
+  document.getElementById('grid').innerHTML=list.map((p,i)=>`
+    <div class="card" onclick="showDetail(currentList[${i}])"><h3>${p.name}</h3>
     <div class="meta">${p.category} · ${p.players_min}~${p.players_max}인 · 약 ${p.play_time}분 · 난이도 ${p.weight}</div>
     <div class="price">${p.price.toLocaleString()}원 ${p.stock?`· 재고 ${p.stock}`:'· <span class="out">품절</span>'}</div></div>`).join('')
     || '<p>조건에 맞는 게임이 없어요.</p>';
@@ -62,13 +63,14 @@ async function ask(){
   render(r.products);
 }
 const cart={};
-function showDetail(p){
+let detailProduct=null;
+function showDetail(p){ detailProduct=p;
   const d=document.getElementById('detail');
   d.innerHTML=`<div class="box"><h2 style="margin:0 0 8px">${p.name}</h2>
   <div class="meta">${p.category} · ${p.players_min}~${p.players_max}인 · 약 ${p.play_time}분 · 난이도 ${p.weight}</div>
   <div class="price">${p.price.toLocaleString()}원 ${p.stock?`· 재고 ${p.stock}`:'· <span class="out">품절</span>'}</div>
   <div style="display:flex;gap:8px;margin-top:18px">
-  <button ${p.stock?'':'disabled'} onclick='addCart(${JSON.stringify(p)})'>장바구니 담기</button>
+  <button ${p.stock?'':'disabled'} onclick='addCart(detailProduct)'>장바구니 담기</button>
   <button class="ghost" onclick="document.getElementById('detail').style.display='none'">닫기</button></div></div>`;
   d.style.display='flex';
 }
