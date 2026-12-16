@@ -15,7 +15,7 @@ class InquiryIn(BaseModel):
 class PlanIn(BaseModel):
     reply_draft: str; actions: list; evidence_ids: list = []; amount: int = 0
 class DecisionIn(BaseModel):
-    approver: str; idempotency_key: str; edit_note: str = None
+    approver: str; idempotency_key: str; edit_note: object = None
 
 @app.post("/inquiries")
 def create_inquiry(body: InquiryIn):
