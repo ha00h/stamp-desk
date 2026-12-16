@@ -151,3 +151,21 @@ def recommend(payload: dict):
     category = next((c for c in ("모험", "협력", "전략", "경영", "가족") if c in text), None)
     return {"filters": {"players": players, "max_time": max_time, "max_weight": max_weight, "category": category},
             "products": products(players, max_time, max_weight, category)}
+
+@app.post("/orders")
+def create_order(payload: dict):
+    items = payload.get("items", [])
+    total = 0
+    for item in items:
+        product = db.one("SELECT * FROM product WHERE id=?", (item["product_id"],))
+        if not product or product["stock"] < item.get("qty", 1):
+            raise HTTPException(400, "재고가 부족합니다")
+        total += product["price"] * item.get("qty", 1)
+    from .db import uid, now
+    oid = uid()
+    first = items[0]["product_id"] if items else None
+    db.execute("INSERT INTO shop_order VALUES (?,?,?,?,?,?,?,?)",
+               (oid, "boardgame-shop", payload.get("customer_ref", "shop-visitor"), first, total, "paid", f"TRK{oid[:4].upper()}", now()))
+    for item in items:
+        db.execute("UPDATE product SET stock=stock-? WHERE id=?", (item.get("qty", 1), item["product_id"]))
+    return {"id": oid, "amount": total, "status": "paid"}
