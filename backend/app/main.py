@@ -80,3 +80,22 @@ def index():
 @app.get("/metrics/summary")
 def summary():
     return {"summary": service.daily_summary(db), "metrics": service.metrics(db)}
+
+@app.post("/demo/reset")
+def demo_reset():
+    """Reset to clean seed state for demo."""
+    global db
+    import os
+    try: os.remove("stamp_desk.db")
+    except FileNotFoundError: pass
+    db = DB("stamp_desk.db"); seed(db)
+    return {"reset": True, "inquiries": db.one("SELECT COUNT(*) c FROM inquiry")["c"]}
+
+@app.post("/demo/prepare")
+def demo_prepare():
+    """Reset + pre-generate cards so demo starts from approval inbox."""
+    demo_reset()
+    plans = pipeline.process_pending(db, limit=12)
+    return {"prepared": len(plans),
+            "by_risk": {r: sum(1 for p in plans if p["risk_level"] == r) for r in ("green", "yellow", "red")},
+            "summary": service.daily_summary(db)}

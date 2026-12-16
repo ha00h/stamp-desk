@@ -51,6 +51,7 @@
   <button class="primary" onclick="burst(12)">밤사이 문의 받기 (12건)</button>
   <button onclick="burst(100)">폭주 모드 (100건)</button>
   <button onclick="runPipeline()">AI 처리안 만들기</button>
+  <button onclick="demoPrepare()">데모 준비 (초기화+카드 생성)</button>
   <div class="filters" id="filters">
     <button data-risk="" onclick="load('')">전체</button>
     <button data-risk="yellow" onclick="load('yellow')">승인 대기</button>
@@ -68,6 +69,7 @@ const RISK={green:'자동 처리',yellow:'승인 대기',red:'사람 넘김'};
 const CAT={delivery:'배송',exchange:'교환',refund:'환불',product:'상품',other:'기타'};
 async function api(path,opts){const r=await fetch(path,opts);return r.json()}
 async function burst(n){await api('/simulator/burst',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:n})});await runPipeline()}
+async function demoPrepare(){await api('/demo/prepare',{method:'POST'});load('yellow')}
 async function runPipeline(){await api('/pipeline/run?limit=200',{method:'POST'});load('yellow')}
 async function decide(planId,decision){
   await api(`/plans/${planId}/${decision}`,{method:'POST',headers:{'Content-Type':'application/json'},
