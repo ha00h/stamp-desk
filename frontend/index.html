@@ -201,8 +201,8 @@ function chatAdd(html,align){
   d.scrollIntoView({behavior:'smooth'});
   return d;
 }
-async function chatFetch(risk){
-  chatAdd(risk==='yellow'?'승인 대기 건을 가져와줘':'담당자 확인 건을 가져와줘','right');
+async function chatFetch(risk,echo=true){
+  if(echo) chatAdd(risk==='yellow'?'승인 대기 건을 가져와줘':'담당자 확인 건을 가져와줘','right');
   const cards=await api('/inbox?risk='+risk);
   chatQueue=cards.filter(c=>risk==='red'||c.status==='awaiting_approval');
   if(!chatQueue.length){chatAdd('처리할 건이 없습니다.');return}
@@ -235,8 +235,8 @@ function chatNext(risk){
 function chatSend(){
   const input=$('chatInput'); const text=input.value.trim(); if(!text)return;
   input.value=''; chatAdd(text,'right');
-  if(text.includes('승인')) chatFetch('yellow');
-  else if(text.includes('담당자')||text.includes('확인')) chatFetch('red');
+  if(text.includes('승인')) chatFetch('yellow',false);
+  else if(text.includes('담당자')||text.includes('확인')) chatFetch('red',false);
   else chatAdd('승인 대기나 담당자 확인 건을 가져올 수 있습니다. 아래 버튼을 눌러보세요.');
 }
 load('');
