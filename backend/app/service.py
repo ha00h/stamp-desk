@@ -45,6 +45,9 @@ def create_plan(db, inquiry_id, reply_draft, actions, evidence_ids, model="local
     inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
     if not inquiry: raise InvalidTransition("inquiry not found")
     risk, reasons = guardrail(db, inquiry, actions, evidence_ids, amount)
+    if risk == "red":
+        # 답변-정책 불일치 차단: 빨강 건은 AI 답변을 그대로 내보내지 않는다
+        reply_draft = "담당자가 직접 확인해 안내드리겠습니다. 잠시만 기다려주세요."
     version = (db.one("SELECT MAX(version) v FROM plan WHERE inquiry_id=?", (inquiry_id,))["v"] or 0) + 1
     pid = uid()
     db.execute("INSERT INTO plan VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
