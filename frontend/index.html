@@ -4,49 +4,68 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stamp Desk — 승인 인박스</title>
 <style>
-  body{font-family:system-ui,sans-serif;margin:0;background:#f6f6f4;color:#1c1c1a}
-  header{background:#1c1c1a;color:#fff;padding:16px 24px;display:flex;justify-content:space-between;align-items:center}
-  header h1{font-size:20px;margin:0} header p{margin:2px 0 0;opacity:.75;font-size:13px}
-  .bar{padding:14px 24px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-  button{border:1px solid #ccc;background:#fff;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}
-  button.primary{background:#1c1c1a;color:#fff;border-color:#1c1c1a}
-  .metrics{margin-left:auto;font-size:13px;color:#555}
-  main{display:grid;grid-template-columns:1fr 320px;gap:16px;padding:0 24px 24px}
-  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;align-content:start}
-  .card{background:#fff;border-radius:12px;padding:14px;border-left:6px solid #ccc;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-  .card.green{border-color:#2e9e5b}.card.yellow{border-color:#e3a008}.card.red{border-color:#d64545}
-  .card .meta{font-size:12px;color:#777;display:flex;gap:6px}
-  .card .body{font-weight:600;margin:8px 0}
-  .card .reply{background:#f6f6f4;border-radius:8px;padding:8px;font-size:13px}
-  .card .reasons{font-size:12px;color:#555;margin:8px 0}
-  .card .actions{display:flex;gap:6px;margin-top:10px}
-  .approve{background:#2e9e5b;color:#fff;border-color:#2e9e5b}
-  .reject{color:#d64545;border-color:#d64545}
-  .sms{background:#fff;border-radius:12px;padding:14px;height:fit-content;box-shadow:0 1px 3px rgba(0,0,0,.06)}
-  .sms h2{font-size:15px;margin:0 0 10px}
-  .bubble{background:#eef4ff;border-radius:12px;padding:10px;font-size:13px;margin-bottom:8px}
-  .empty{color:#888;padding:24px}
-  @media(max-width:800px){main{grid-template-columns:1fr}}
+  :root{--ink:#191817;--muted:#6f6a63;--bg:#f4f1ea;--card:#fffdf8;--line:#e5ded0;
+        --green:#1f8a4c;--yellow:#d9930d;--red:#c93a3a;--accent:#191817}
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,"Apple SD Gothic Neo",system-ui,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+  header{background:var(--ink);color:#f7f2e7;padding:22px 28px;display:flex;justify-content:space-between;align-items:flex-end}
+  header h1{font-size:26px;margin:0;letter-spacing:-.5px}
+  header h1 .stamp{display:inline-block;border:2px solid #e8b34b;color:#e8b34b;border-radius:6px;
+    padding:0 8px;margin-left:8px;transform:rotate(-3deg);font-size:15px;vertical-align:middle}
+  header p{margin:4px 0 0;opacity:.75;font-size:14px}
+  .summary{font-size:13px;opacity:.85;text-align:right;max-width:420px}
+  .bar{padding:16px 28px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:14px}
+  button:hover{border-color:var(--ink)}
+  button.primary{background:var(--ink);color:#f7f2e7;border-color:var(--ink);font-weight:600}
+  .filters{margin-left:auto;display:flex;gap:6px}
+  .filters button.on{background:var(--ink);color:#fff}
+  main{display:grid;grid-template-columns:1fr 330px;gap:18px;padding:0 28px 28px;align-items:start}
+  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;position:relative}
+  .card::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:5px;border-radius:3px;background:#ccc}
+  .card.green::before{background:var(--green)} .card.yellow::before{background:var(--yellow)} .card.red::before{background:var(--red)}
+  .meta{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
+  .badge{border-radius:999px;padding:2px 9px;font-weight:700;color:#fff;font-size:11px}
+  .badge.green{background:var(--green)} .badge.yellow{background:var(--yellow)} .badge.red{background:var(--red)}
+  .body{font-weight:700;font-size:16px;margin:10px 0 8px;line-height:1.4}
+  .reply{background:#f4f1ea;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.55;white-space:pre-line}
+  .reasons{font-size:12.5px;color:var(--muted);margin:10px 0 0;line-height:1.6}
+  .actions{display:flex;gap:7px;margin-top:14px}
+  .approve{flex:1;background:var(--green);color:#fff;border-color:var(--green);font-weight:700;padding:11px}
+  .reject{color:var(--red);border-color:#eec9c9}
+  .sms{background:var(--ink);color:#f7f2e7;border-radius:18px;padding:18px;position:sticky;top:18px}
+  .sms h2{font-size:15px;margin:0 0 4px}.sms p{font-size:12.5px;opacity:.7;margin:0 0 14px}
+  .bubble{background:#2a2825;border-radius:14px 14px 14px 4px;padding:11px 13px;font-size:13px;line-height:1.55;margin-bottom:9px}
+  .empty{color:var(--muted);padding:40px;text-align:center;grid-column:1/-1}
+  @media(max-width:860px){main{grid-template-columns:1fr}.sms{position:static}}
 </style>
 </head>
 <body>
-<header><div><h1>Stamp Desk</h1><p>AI가 일하고, 사람은 도장만 찍습니다.</p></div><div id="clock"></div></header>
+<header>
+  <div><h1>Stamp Desk<span class="stamp">승인</span></h1>
+  <p>AI가 일하고, 사람은 도장만 찍습니다.</p></div>
+  <div class="summary" id="summary"></div>
+</header>
 <div class="bar">
   <button class="primary" onclick="burst(12)">밤사이 문의 받기 (12건)</button>
   <button onclick="burst(100)">폭주 모드 (100건)</button>
   <button onclick="runPipeline()">AI 처리안 만들기</button>
-  <button onclick="load('')">전체</button>
-  <button onclick="load('yellow')">승인 대기</button>
-  <button onclick="load('green')">자동 처리</button>
-  <button onclick="load('red')">사람 넘김</button>
-  <span class="metrics" id="metrics"></span><button onclick="showSummary()">일일 요약</button>
+  <div class="filters" id="filters">
+    <button data-risk="" onclick="load('')">전체</button>
+    <button data-risk="yellow" onclick="load('yellow')">승인 대기</button>
+    <button data-risk="green" onclick="load('green')">자동 처리</button>
+    <button data-risk="red" onclick="load('red')">사람 넘김</button>
+  </div>
 </div>
 <main>
-  <section class="cards" id="cards"><div class="empty">문의를 받고 AI 처리안을 만들어보세요.</div></section>
-  <aside class="sms"><h2>문자 승인</h2><div id="sms"><div class="bubble">승인 대기 건이 생기면 문자로 알려드립니다. 답장 "승인"이면 실행됩니다.</div></div></aside>
+  <section class="cards" id="cards"><div class="empty">밤사이 문의를 받아보세요.</div></section>
+  <aside class="sms"><h2>문자 승인</h2><p>승인 대기 건은 문자로도 알려드립니다.</p><div id="sms"></div></aside>
 </main>
 <script>
 const $=id=>document.getElementById(id);
+const RISK={green:'자동 처리',yellow:'승인 대기',red:'사람 넘김'};
+const CAT={delivery:'배송',exchange:'교환',refund:'환불',product:'상품',other:'기타'};
 async function api(path,opts){const r=await fetch(path,opts);return r.json()}
 async function burst(n){await api('/simulator/burst',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:n})});await runPipeline()}
 async function runPipeline(){await api('/pipeline/run?limit=200',{method:'POST'});load('yellow')}
@@ -57,30 +76,31 @@ async function decide(planId,decision){
   load('yellow');
 }
 async function load(risk){
+  document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('on',b.dataset.risk===risk));
   const cards=await api('/inbox'+(risk?('?risk='+risk):''));
-  const m=await api('/metrics/daily');
-  $('metrics').textContent=`문의 ${m.total_inquiries}건 · 자동 ${(m.auto_rate*100).toFixed(0)}% · 넘김 ${(m.escalation_rate*100).toFixed(0)}%`;
-  if(!cards.length){$('cards').innerHTML='<div class="empty">표시할 카드가 없습니다.</div>';return}
+  const s=await api('/metrics/summary');
+  $('summary').textContent=s.summary;
+  if(!cards.length){$('cards').innerHTML='<div class="empty">표시할 카드가 없습니다.</div>';$('sms').innerHTML='<div class="bubble">승인 대기 건이 없습니다.</div>';return}
   $('cards').innerHTML=cards.map(c=>{
     const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
-    const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ');
+    const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ')||'없음';
     const buttons=c.risk_level==='yellow'&&c.status==='awaiting_approval'
-      ?`<div class="actions"><button class="approve" onclick="decide('${c.plan_id}','approve')">도장 찍기 (승인)</button>
+      ?`<div class="actions"><button class="approve" onclick="decide('${c.plan_id}','approve')">도장 찍기</button>
          <button onclick="decide('${c.plan_id}','edit')">수정</button>
          <button class="reject" onclick="decide('${c.plan_id}','reject')">반려</button></div>`:'';
     return `<article class="card ${c.risk_level}">
-      <div class="meta"><span>${c.channel}</span><span>${c.category||''}</span><span>${c.status}</span></div>
+      <div class="meta"><span class="badge ${c.risk_level}">${RISK[c.risk_level]}</span>
+      <span>${c.channel}</span><span>·</span><span>${CAT[c.category]||c.category||''}</span></div>
       <div class="body">${c.body}</div>
       <div class="reply">${c.reply_draft||''}</div>
       <div class="reasons">${reasons}<br>실행 계획: ${actions}</div>${buttons}</article>`;
   }).join('');
   const yellow=cards.filter(c=>c.risk_level==='yellow'&&c.status==='awaiting_approval');
   $('sms').innerHTML=yellow.length
-    ? yellow.slice(0,3).map(c=>`<div class="bubble">[Stamp Desk] 승인 대기: ${c.body}<br>답장 "승인"이면 실행됩니다.</div>`).join('')
+    ? yellow.slice(0,3).map(c=>`<div class="bubble">[Stamp Desk] 승인 대기<br>${c.body}<br>답장 "승인"이면 실행됩니다.</div>`).join('')
     : '<div class="bubble">승인 대기 건이 없습니다.</div>';
 }
-async function showSummary(){const s=await api('/metrics/summary');alert(s.summary)}
-load('');
+load('yellow');
 </script>
 </body>
 </html>
