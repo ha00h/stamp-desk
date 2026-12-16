@@ -1,30 +1,61 @@
 # Stamp Desk
 
 Approval-first AI agent for commerce support operations.
-AI does the work, humans just stamp.
+**AI does the work, humans just stamp.**
 
 쇼핑몰 상담 운영 플랫폼 안에 승인형 처리 에이전트를 넣은 포트폴리오 프로젝트입니다.
 밤사이 쌓인 문의가 처리안 카드로 정리되고, 상담원은 신호등(초록 자동·노랑 승인·빨강 사람 넘김)을 보고 승인만 하면 됩니다.
 
-## 핵심 파이프라인
+## 왜 만들었나
 
-문의 분류 → RAG → 처리안 → 가드레일 → 승인/실행 → 평가 반복
+상담 자동화는 지금까지 "답변"에서 멈춰 있습니다. 챗봇이 추천 답변을 만들어줘도 환불·교환 같은 실제 처리는 사람이 주문 시스템을 열어 손으로 합니다. 반대로 AI에게 처리를 통째로 맡기면 정책 밖 약속과 잘못된 환불로 사고가 납니다.
+
+Stamp Desk는 자동화와 사람 개입의 경계를 설계한 구조입니다. 가벼운 일은 AI가 끝내고, 무거운 일은 AI가 처리안을 만들어 사람이 승인만 하고, 위험한 일은 사람에게 넘깁니다. 모든 과정은 감사 로그로 남습니다.
+
+## 핵심 장면: 승인 인박스
+
+아침에 상담원이 화면을 열면 밤사이 문의가 처리안 카드로 쌓여 있습니다.
+
+- **초록**: 자동 처리됨 (배송 조회, 재고 확인 등 읽기 전용)
+- **노랑**: 승인 대기 (환불, 교환, 쿠폰 발급 등 돈·재고가 움직이는 처리)
+- **빨강**: 사람에게 넘김 (정책 밖, 금액 큼, 위험 키워드, 범위 밖 문의)
+
+## 구조
+
+```
+채널(톡톡·카카오톡·쿠팡) → 문의 분류 → RAG 근거 검색 → 처리안 생성
+→ 가드레일 신호등 판정 → 자동 실행 / 승인 후 실행 / 사람 넘김
+→ 평가 지표 (자동 처리율·승인율·수정율·넘김율·차단율)
+```
+
+- 분류: delivery / exchange / refund / product / other. 복합 문의는 주 분류 + 보조 분류.
+- LLM: 로컬 Qwen3.5-4B (Kapitsa/Ollama), 스키마 강제 JSON 출력. 서버가 없으면 규칙 폴백.
+- 처리안: 답변 초안 + 실행 계획(허용 도구 6개 안에서만) + 근거 문서 ID.
+- 가드레일: 빨강부터 검사. 위험 키워드, 금액 임계값, 교환 기간, 근거 유무.
+- 승인 상태 머신: 대기 → 승인/반려/수정 → 실행 → 완료/실패. 멱등 승인.
+- 채널·주문 데이터·문자 승인은 시뮬레이터 + 어댑터 분리. 실제 연동 시 어댑터만 교체.
+
+가짜 쇼핑몰은 보드게임 전문점으로 잡았습니다. 상품: 디센트 2판, 글룸헤이븐, 브라스: 버밍엄, 아크 노바, 캐스캐디아.
+
+## 실행
+
+```bash
+cd backend
+pip install -r requirements.txt
+kapitsa serve --private --port 8011 --model 4b:4bit
+LLM_BASE_URL=http://127.0.0.1:8011/v1 LLM_MODEL=qwen3.5-4b uvicorn app.main:app --port 8010
+# 브라우저에서 http://localhost:8010
+```
+
+테스트: `python3 -m unittest discover -s backend/tests`
 
 ## 문서
 
 - [개념](docs/concept.md)
 - [구현 계획](docs/implementation-plan.md)
+- [1단계 설계](docs/stage1-design.md)
 
 ## 상태
 
-설계 단계. 코어 파이프라인부터 구현 예정입니다.
-
-## 백엔드 골격 (1단계)
-
-- `backend/app/db.py` — SQLite 스키마 (문의·처리안·승인·실행·정책·감사 로그·상품·주문·문서)
-- `backend/app/seed.py` — 보드게임 쇼핑몰 시드 (상품 5종, 정책, 데모 문의 12건)
-- `backend/app/service.py` — 승인 상태 머신, 가드레일 신호등 판정, 멱등 승인, 지표
-- `backend/app/main.py` — FastAPI API 뼈대
-
-실행: `cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
-테스트: `python3 -m unittest discover -s backend/tests`
+1~5단계 구현 완료: 백엔드 골격, 채널 시뮬레이터, AI 파이프라인, 승인 인박스 화면, 평가 지표.
+남은 것: 포트폴리오 정리, 데모 영상, 외부 API 경로 비교.
