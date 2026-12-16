@@ -1,5 +1,7 @@
 """FastAPI entrypoint. Run: uvicorn app.main:app --reload (from backend/)"""
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from pathlib import Path
 from pydantic import BaseModel
 from .db import DB, uid, now
 from .seed import seed, TENANT
@@ -70,3 +72,7 @@ def run_pipeline(limit: int = 100):
     plans = pipeline.process_pending(db, limit)
     return {"processed": len(plans),
             "by_risk": {r: sum(1 for p in plans if p["risk_level"] == r) for r in ("green", "yellow", "red")}}
+
+@app.get("/")
+def index():
+    return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "index.html")
