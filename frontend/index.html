@@ -154,6 +154,14 @@ async function load(risk){
   $('cards').innerHTML=cols.map(([title,list])=>
     `<section class="col"><h3>${title} (${list.length})</h3><div class="stack">${list.map(cardHtml).join('')||'<div class="empty">없음</div>'}</div></section>`).join('');
 }
+async function loadAdmin(){
+  const [tenant,channels,audit,policy]=await Promise.all([api('/admin/tenant'),api('/admin/channels'),api('/admin/audit'),api('/admin/policy')]);
+  $('adminPanel').innerHTML=
+    '<h3>테넌트</h3><pre>'+JSON.stringify(tenant,null,2)+'</pre>'+
+    '<h3>채널 연결 상태</h3><pre>'+JSON.stringify(channels,null,2)+'</pre>'+
+    '<h3>정책</h3><pre>'+JSON.stringify(policy,null,2)+'</pre>'+
+    '<h3>감사 로그</h3><pre>'+audit.slice(0,20).map(a=>a.created_at+' '+a.actor+' '+a.event).join('\n')+'</pre>';
+}
 async function toggleAdmin(){
   const el=$('admin');
   if(el.style.display!=='none'){el.style.display='none';return}

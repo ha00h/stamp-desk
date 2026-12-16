@@ -169,3 +169,20 @@ def create_order(payload: dict):
     for item in items:
         db.execute("UPDATE product SET stock=stock-? WHERE id=?", (item.get("qty", 1), item["product_id"]))
     return {"id": oid, "amount": total, "status": "paid"}
+
+
+@app.get("/admin/audit")
+def admin_audit(limit: int = 50):
+    return db.all("SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?", (limit,))
+
+@app.get("/admin/channels")
+def admin_channels():
+    rows = db.all("SELECT channel, COUNT(*) AS inquiries FROM inquiry GROUP BY channel")
+    known = ["talktalk", "kakao", "coupang"]
+    counts = {r["channel"]: r["inquiries"] for r in rows}
+    return [{"channel": c, "status": "simulator", "inquiries": counts.get(c, 0)} for c in known]
+
+@app.get("/admin/tenant")
+def admin_tenant():
+    return {"tenant_id": TENANT, "name": "보드게임샵", "plan": "pro",
+            "approvers": ["상담원", "사장님"], "channels": ["talktalk", "kakao", "coupang"]}
