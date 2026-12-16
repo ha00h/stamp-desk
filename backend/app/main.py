@@ -3,7 +3,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from .db import DB, uid, now
 from .seed import seed, TENANT
-from . import service
+from . import service, simulator
 
 db = DB("stamp_desk.db"); seed(db)
 app = FastAPI(title="Stamp Desk")
@@ -51,3 +51,16 @@ def timeline(inquiry_id: str):
 @app.get("/metrics/daily")
 def daily_metrics():
     return service.metrics(db)
+
+
+class BurstIn(BaseModel):
+    count: int = 12
+
+@app.post("/simulator/burst")
+def burst(body: BurstIn):
+    created = simulator.burst(db, body.count)
+    return {"created": len(created), "inquiry_ids": [c["id"] for c in created]}
+
+@app.post("/channels/{channel}/webhook")
+def channel_webhook(channel: str, payload: dict):
+    return simulator.receive(db, channel, payload)

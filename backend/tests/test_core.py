@@ -39,3 +39,21 @@ class CoreTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class SimulatorTest(unittest.TestCase):
+    def setUp(self):
+        self.db = DB(); seed(self.db)
+    def test_burst_12_and_100(self):
+        from app import simulator
+        created = simulator.burst(self.db, 12, seed_value=1)
+        self.assertEqual(len(created), 12)
+        created = simulator.burst(self.db, 100, seed_value=2)
+        self.assertEqual(len(created), 100)
+        channels = {c["channel"] for c in created}
+        self.assertTrue(channels <= {"talktalk", "kakao", "coupang"})
+    def test_channel_adapters(self):
+        from app import simulator
+        a = simulator.receive(self.db, "kakao", {"sender": "k1", "text": "배송 언제 와요?"})
+        self.assertEqual(a["body"], "배송 언제 와요?")
+        b = simulator.receive(self.db, "coupang", {"buyer_id": "c1", "inquiry_content": "환불요"})
+        self.assertEqual(b["channel"], "coupang")
