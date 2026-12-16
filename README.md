@@ -18,3 +18,13 @@ AI does the work, humans just stamp.
 ## 상태
 
 설계 단계. 코어 파이프라인부터 구현 예정입니다.
+
+## 백엔드 골격 (1단계)
+
+- `backend/app/db.py` — SQLite 스키마 (문의·처리안·승인·실행·정책·감사 로그·상품·주문·문서)
+- `backend/app/seed.py` — 보드게임 쇼핑몰 시드 (상품 5종, 정책, 데모 문의 12건)
+- `backend/app/service.py` — 승인 상태 머신, 가드레일 신호등 판정, 멱등 승인, 지표
+- `backend/app/main.py` — FastAPI API 뼈대
+
+실행: `cd backend && pip install -r requirements.txt && uvicorn app.main:app --reload`
+테스트: `python3 -m unittest discover -s backend/tests`

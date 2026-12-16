@@ -1,0 +1,41 @@
+import sys, unittest
+sys.path.insert(0, "backend")
+from app.db import DB
+from app.seed import seed
+from app import service
+
+class CoreTest(unittest.TestCase):
+    def setUp(self):
+        self.db = DB(); seed(self.db)
+        self.inquiries = self.db.all("SELECT * FROM inquiry ORDER BY created_at")
+    def test_seed(self):
+        self.assertEqual(len(self.inquiries), 12)
+        self.assertEqual(self.db.one("SELECT COUNT(*) c FROM product")["c"], 5)
+    def test_green_auto_executes(self):
+        inq = self.inquiries[0]
+        doc = self.db.one("SELECT id FROM document LIMIT 1")["id"]
+        plan = service.create_plan(self.db, inq["id"], "내일 도착합니다", [{"tool": "lookup_delivery"}], [doc])
+        self.assertEqual(plan["risk_level"], "green")
+        self.assertEqual(self.db.one("SELECT status FROM inquiry WHERE id=?", (inq["id"],))["status"], "closed")
+    def test_yellow_waits_and_idempotent_approve(self):
+        inq = self.inquiries[4]
+        doc = self.db.one("SELECT id FROM document LIMIT 1")["id"]
+        plan = service.create_plan(self.db, inq["id"], "환불해드리겠습니다", [{"tool": "create_refund"}], [doc], amount=45000)
+        self.assertEqual(plan["risk_level"], "yellow")
+        a1 = service.decide(self.db, plan["id"], "상담원", "approved", "key-1")
+        a2 = service.decide(self.db, plan["id"], "상담원", "approved", "key-1")
+        self.assertEqual(a1["id"], a2["id"])
+        self.assertEqual(self.db.one("SELECT COUNT(*) c FROM execution WHERE plan_id=?", (plan["id"],))["c"], 1)
+    def test_red_keyword_escalates(self):
+        inq = [i for i in self.inquiries if "신고" in i["body"]][0]
+        doc = self.db.one("SELECT id FROM document LIMIT 1")["id"]
+        plan = service.create_plan(self.db, inq["id"], "환불", [{"tool": "create_refund"}], [doc])
+        self.assertEqual(plan["risk_level"], "red")
+        self.assertEqual(self.db.one("SELECT status FROM inquiry WHERE id=?", (inq["id"],))["status"], "escalated")
+    def test_no_evidence_blocks(self):
+        inq = self.inquiries[7]
+        plan = service.create_plan(self.db, inq["id"], "4인입니다", [{"tool": "check_stock"}], [])
+        self.assertEqual(plan["risk_level"], "red")
+
+if __name__ == "__main__":
+    unittest.main()

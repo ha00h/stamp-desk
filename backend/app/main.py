@@ -1,0 +1,53 @@
+"""FastAPI entrypoint. Run: uvicorn app.main:app --reload (from backend/)"""
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
+from .db import DB, uid, now
+from .seed import seed, TENANT
+from . import service
+
+db = DB("stamp_desk.db"); seed(db)
+app = FastAPI(title="Stamp Desk")
+
+class InquiryIn(BaseModel):
+    channel: str = "simulator"; customer_ref: str = "customer-x"; body: str
+class PlanIn(BaseModel):
+    reply_draft: str; actions: list; evidence_ids: list = []; amount: int = 0
+class DecisionIn(BaseModel):
+    approver: str; idempotency_key: str; edit_note: str | None = None
+
+@app.post("/inquiries")
+def create_inquiry(body: InquiryIn):
+    iid = uid()
+    db.execute("INSERT INTO inquiry VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+               (iid, TENANT, body.channel, body.customer_ref, body.body, None, None, "received", None, now(), now()))
+    db.audit(TENANT, "system", "inquiry_received", "inquiry", iid, {})
+    return db.one("SELECT * FROM inquiry WHERE id=?", (iid,))
+
+@app.post("/inquiries/{inquiry_id}/plan")
+def make_plan(inquiry_id: str, body: PlanIn):
+    try:
+        return service.create_plan(db, inquiry_id, body.reply_draft, body.actions, body.evidence_ids, amount=body.amount)
+    except service.InvalidTransition as e:
+        raise HTTPException(400, str(e))
+
+@app.get("/inbox")
+def get_inbox(risk: str | None = None):
+    return service.inbox(db, risk)
+
+@app.post("/plans/{plan_id}/{decision}")
+def decide(plan_id: str, decision: str, body: DecisionIn):
+    mapping = {"approve": "approved", "reject": "rejected", "edit": "edited"}
+    if decision not in mapping: raise HTTPException(404, "unknown decision")
+    try:
+        return service.decide(db, plan_id, body.approver, mapping[decision], body.idempotency_key, body.edit_note)
+    except service.InvalidTransition as e:
+        raise HTTPException(400, str(e))
+
+@app.get("/inquiries/{inquiry_id}/timeline")
+def timeline(inquiry_id: str):
+    return db.all("SELECT * FROM audit_log WHERE target_id=? OR target_id IN (SELECT id FROM plan WHERE inquiry_id=?) ORDER BY created_at",
+                  (inquiry_id, inquiry_id))
+
+@app.get("/metrics/daily")
+def daily_metrics():
+    return service.metrics(db)

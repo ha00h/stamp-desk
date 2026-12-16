@@ -1,0 +1,107 @@
+"""Approval state machine + guardrail. Server enforces transitions; UI only sends decisions."""
+import json
+from .db import uid, now
+from .seed import TENANT
+
+ALLOWED_TOOLS = {"lookup_delivery", "check_stock", "issue_coupon", "create_exchange", "create_refund", "change_address"}
+READ_ONLY = {"lookup_delivery", "check_stock"}
+
+class InvalidTransition(Exception): pass
+
+def policy(db):
+    p = db.one("SELECT * FROM policy WHERE tenant_id=? ORDER BY version DESC LIMIT 1", (TENANT,))
+    p["escalate_keywords"] = json.loads(p["escalate_keywords"])
+    return p
+
+def guardrail(db, inquiry, actions, evidence_ids, amount=0):
+    """Returns (risk_level, reasons). Order: red -> yellow -> green."""
+    pol = policy(db); reasons = []
+    tools = [a["tool"] for a in actions]
+    unknown = [t for t in tools if t not in ALLOWED_TOOLS]
+    if unknown:
+        return "red", [f"허용되지 않은 도구: {', '.join(unknown)}"]
+    hit = [k for k in pol["escalate_keywords"] if k in inquiry["body"]]
+    if hit:
+        return "red", [f"위험 키워드 포함: {', '.join(hit)} → 사람에게 넘김"]
+    if amount > pol["auto_refund_limit"] * 3:
+        return "red", [f"금액 {amount:,}원이 자동 한도의 3배 초과 → 사람에게 넘김"]
+    money_moves = [t for t in tools if t not in READ_ONLY]
+    if money_moves and pol["require_evidence"] and not evidence_ids:
+        return "red", ["근거 문서 없이 돈·재고가 움직이는 처리 → 사람에게 넘김"]
+    if money_moves:
+        reasons.append(f"돈·재고가 움직이는 처리 포함: {', '.join(money_moves)} → 승인 필요")
+        if amount > pol["auto_refund_limit"]:
+            reasons.append(f"금액 {amount:,}원이 자동 한도 {pol['auto_refund_limit']:,}원 초과")
+        return "yellow", reasons
+    if not evidence_ids:
+        return "red", ["근거 문서 없음 → 환각 차단, 사람에게 넘김"]
+    return "green", ["읽기 전용 처리 + 근거 문서 있음 → 자동 처리"]
+
+def create_plan(db, inquiry_id, reply_draft, actions, evidence_ids, model="local-qwen", amount=0):
+    inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
+    if not inquiry: raise InvalidTransition("inquiry not found")
+    risk, reasons = guardrail(db, inquiry, actions, evidence_ids, amount)
+    version = (db.one("SELECT MAX(version) v FROM plan WHERE inquiry_id=?", (inquiry_id,))["v"] or 0) + 1
+    pid = uid()
+    db.execute("INSERT INTO plan VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (pid, inquiry_id, version, reply_draft, json.dumps(actions, ensure_ascii=False),
+                json.dumps(evidence_ids), risk, json.dumps(reasons, ensure_ascii=False),
+                model, 0, 0, policy(db)["version"], now()))
+    status = {"green": "planned", "yellow": "awaiting_approval", "red": "escalated"}[risk]
+    db.execute("UPDATE inquiry SET status=?, updated_at=? WHERE id=?", (status, now(), inquiry_id))
+    db.audit(TENANT, "agent", "plan_created", "plan", pid, {"risk": risk, "reasons": reasons})
+    if risk == "green":
+        execute_plan(db, pid)
+    return db.one("SELECT * FROM plan WHERE id=?", (pid,))
+
+def execute_plan(db, plan_id):
+    plan = db.one("SELECT * FROM plan WHERE id=?", (plan_id,))
+    actions = json.loads(plan["actions"])
+    for i, action in enumerate(actions):
+        eid = uid()
+        db.execute("INSERT INTO execution VALUES (?,?,?,?,?,?,?,?)",
+                   (eid, plan_id, i, action["tool"], "done", json.dumps({"ok": True}), 0, None))
+        db.audit(TENANT, "system", "executed", "execution", eid, {"tool": action["tool"]})
+    db.execute("UPDATE inquiry SET status='closed', updated_at=? WHERE id=?", (now(), plan["inquiry_id"]))
+    return True
+
+def decide(db, plan_id, approver, decision, idempotency_key, edit_note=None):
+    """approve / reject / edit. Idempotent: same key returns existing decision."""
+    existing = db.one("SELECT * FROM approval WHERE idempotency_key=?", (idempotency_key,))
+    if existing: return existing
+    plan = db.one("SELECT * FROM plan WHERE id=?", (plan_id,))
+    if not plan: raise InvalidTransition("plan not found")
+    inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (plan["inquiry_id"],))
+    if inquiry["status"] != "awaiting_approval":
+        raise InvalidTransition(f"cannot decide in status {inquiry['status']}")
+    aid = uid()
+    db.execute("INSERT INTO approval VALUES (?,?,?,?,?,?,?)",
+               (aid, plan_id, approver, decision, edit_note, idempotency_key, now()))
+    db.audit(TENANT, approver, f"decision_{decision}", "plan", plan_id, {"edit_note": edit_note})
+    if decision == "approved":
+        execute_plan(db, plan_id)
+    elif decision == "rejected":
+        db.execute("UPDATE inquiry SET status='escalated', updated_at=? WHERE id=?", (now(), plan["inquiry_id"]))
+    elif decision == "edited":
+        # new plan version, original preserved; edited plan goes back to approval
+        create_plan(db, plan["inquiry_id"], plan["reply_draft"] + f" ({edit_note})",
+                    json.loads(plan["actions"]), json.loads(plan["evidence_ids"]), plan["model"])
+    return db.one("SELECT * FROM approval WHERE id=?", (aid,))
+
+def inbox(db, risk=None):
+    sql = """SELECT i.*, p.id plan_id, p.risk_level, p.risk_reasons, p.reply_draft, p.actions
+             FROM inquiry i JOIN plan p ON p.inquiry_id=i.id
+             WHERE p.version=(SELECT MAX(version) FROM plan WHERE inquiry_id=i.id)"""
+    params = ()
+    if risk:
+        sql += " AND p.risk_level=?"; params = (risk,)
+    return db.all(sql + " ORDER BY i.created_at", params)
+
+def metrics(db):
+    total = db.one("SELECT COUNT(*) c FROM inquiry")["c"] or 1
+    by_risk = {r["risk_level"]: r["c"] for r in db.all(
+        "SELECT risk_level, COUNT(*) c FROM plan WHERE version=(SELECT MAX(version) FROM plan p2 WHERE p2.inquiry_id=plan.inquiry_id) GROUP BY risk_level")}
+    decisions = {r["decision"]: r["c"] for r in db.all("SELECT decision, COUNT(*) c FROM approval GROUP BY decision")}
+    return {"total_inquiries": total, "by_risk": by_risk, "decisions": decisions,
+            "auto_rate": by_risk.get("green", 0) / total,
+            "escalation_rate": by_risk.get("red", 0) / total}
