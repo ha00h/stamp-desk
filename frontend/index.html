@@ -8,13 +8,13 @@
         --green:#1f8a4c;--yellow:#d9930d;--red:#c93a3a;--accent:#191817}
   *{box-sizing:border-box}
   body{font-family:-apple-system,"Apple SD Gothic Neo",system-ui,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
-  header{background:var(--ink);color:#f7f2e7;padding:22px 28px;display:flex;justify-content:space-between;align-items:flex-end}
-  header h1{font-size:26px;margin:0;letter-spacing:-.5px}
+  header{background:transparent;color:var(--ink);padding:24px 28px 6px;display:flex;justify-content:space-between;align-items:flex-end}
+  header h1{font-size:24px;margin:0;letter-spacing:-.5px}
   header h1 .stamp{display:inline-block;border:2px solid #e8b34b;color:#e8b34b;border-radius:6px;
     padding:0 8px;margin-left:8px;transform:rotate(-3deg);font-size:15px;vertical-align:middle}
   header p{margin:4px 0 0;opacity:.75;font-size:14px}
   .summary{font-size:13px;opacity:.85;text-align:right;max-width:420px}
-  .bar{padding:16px 28px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .bar{padding:14px 28px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
   button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:14px}
   button:hover{border-color:var(--ink)}
   button.primary{background:var(--ink);color:#f7f2e7;border-color:var(--ink);font-weight:600}
@@ -22,7 +22,7 @@
   .filters button.on{background:var(--ink);color:#fff}
   main{display:grid;grid-template-columns:1fr 330px;gap:18px;padding:0 28px 28px;align-items:start}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;position:relative}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 18px 18px 22px;position:relative;box-shadow:0 1px 3px rgba(25,24,23,.04)}
   .card::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:5px;border-radius:3px;background:#ccc}
   .card.green::before{background:var(--green)} .card.yellow::before{background:var(--yellow)} .card.red::before{background:var(--red)}
   .meta{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
@@ -73,8 +73,8 @@
 </aside>
 <div class="content">
 <header>
-  <div><h1>Stamp Desk<span class="stamp">승인</span></h1>
-  <p>AI가 일하고, 사람은 도장만 찍습니다.</p></div>
+  <div><h1>승인 인박스<span class="stamp">승인</span></h1>
+  <p>밤사이 쌓인 처리안을 신호등으로 보고 도장만 찍으세요.</p></div>
   <div class="summary" id="summary"></div>
 </header>
 <div id="view-inbox" class="view active">
@@ -84,7 +84,6 @@
   <button onclick="burst(100)">폭주 모드 (100건)</button>
   <button onclick="runPipeline()">AI 처리안 만들기</button>
   <button onclick="demoPrepare()">데모 준비 (초기화+카드 생성)</button>
-  <button onclick="toggleAdmin()">프롬프트·정책 보기</button>
   <div class="filters" id="filters">
     <button data-risk="" onclick="load('')">전체</button>
     <button data-risk="yellow" onclick="load('yellow')">승인 대기</button>
@@ -92,7 +91,6 @@
     <button data-risk="red" onclick="load('red')">사람 넘김</button>
   </div>
 </div>
-<section id="admin" style="display:none;margin:0 28px 18px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px"></section>
 <main>
   <section class="cards" id="cards"><div class="empty">밤사이 문의를 받아보세요.</div></section>
   <aside class="sms"><h2>문자 승인</h2><p>승인 대기 건은 문자로도 알려드립니다.</p><div id="sms"></div></aside>
