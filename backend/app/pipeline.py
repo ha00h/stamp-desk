@@ -83,6 +83,9 @@ def process(db, inquiry_id):
         PLAN_SCHEMA)
     if out and out.get("actions") is not None:
         reply, actions = out["reply_draft"], out["actions"]
+        if re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", reply):
+            # 한글이 아닌 글자(한자·가나)가 섞이면 답변을 버리고 안전한 문구로 교체
+            reply = "문의 확인했습니다. 담당자가 확인해 안내드리겠습니다."
     else:
         model = "rule-fallback"
         actions = DEFAULT_ACTIONS[category]
