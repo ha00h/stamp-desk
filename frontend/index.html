@@ -65,6 +65,7 @@
   <div class="sub">AI가 일하고, 사람은 도장만 찍습니다.</div>
   <nav>
     <button class="active" onclick="showView('inbox',this)"><span class="ico">✓</span>인박스</button>
+    <button onclick="showView('chat',this)"><span class="ico">✦</span>에이전트</button>
     <button onclick="showView('metrics',this)"><span class="ico">◔</span>지표</button>
     <button onclick="showView('products',this)"><span class="ico">▦</span>상품</button>
     <button onclick="window.open('/shop','_blank')"><span class="ico">⌂</span>쇼핑몰</button>
@@ -92,6 +93,16 @@
   <section class="cards" id="cards"><div class="empty">밤사이 문의를 받아보세요.</div></section>
   </main>
 
+</div>
+<div id="view-chat" class="view">
+<div class="panel" style="max-width:760px">
+  <h3>에이전트와 처리하기</h3>
+  <div id="chatLog" style="display:flex;flex-direction:column;gap:10px;min-height:300px"></div>
+  <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
+    <button class="primary" onclick="chatFetch('yellow')">승인 대기 가져오기</button>
+    <button onclick="chatFetch('red')">담당자 확인 가져오기</button>
+  </div>
+</div>
 </div>
 <div id="view-metrics" class="view"><div class="panel" id="metricsPanel">불러오는 중…</div></div>
 <div id="view-products" class="view"><div class="panel" id="productsPanel">불러오는 중…</div></div>
@@ -182,6 +193,46 @@ async function showView(name,btn){
       +'<h3 style="margin-top:18px">RAG 문서 (DB)</h3>'
       +docs.map(d=>`<p style="font-size:13px;line-height:1.6"><b>[${d.kind}] ${d.title}</b><br>${d.body}</p>`).join('');
   }
+}
+let chatQueue=[];
+function chatAdd(html,align){
+  const d=document.createElement('div');
+  d.style.cssText='max-width:85%;padding:12px 15px;border-radius:16px;font-size:14.5px;line-height:1.6;'+(align==='right'?'align-self:flex-end;background:#191817;color:#f7f2e7':'align-self:flex-start;background:#f4f1ea');
+  d.innerHTML=html;
+  $('chatLog').appendChild(d);
+  d.scrollIntoView({behavior:'smooth'});
+  return d;
+}
+async function chatFetch(risk){
+  chatAdd(risk==='yellow'?'승인 대기 건을 가져와줘':'담당자 확인 건을 가져와줘','right');
+  const cards=await api('/inbox?risk='+risk);
+  chatQueue=cards.filter(c=>risk==='red'||c.status==='awaiting_approval');
+  if(!chatQueue.length){chatAdd('처리할 건이 없습니다.');return}
+  chatAdd(chatQueue.length+'건이 있습니다. 하나씩 보여드릴게요.');
+  chatNext(risk);
+}
+function chatNext(risk){
+  const c=chatQueue.shift();
+  if(!c){chatAdd('모두 처리했습니다.');load('yellow');return}
+  const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
+  const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ')||'없음';
+  const guide=risk==='yellow'
+    ? '돈·재고가 움직이는 처리라 승인이 필요합니다. 처리안을 확인하고 도장을 찍어주세요.'
+    : '정책 밖이거나 위험한 건이라 직접 확인이 필요합니다. 아래 가이드를 보고 처리 방향을 정해주세요.';
+  const box=chatAdd(`<b>${c.body}</b><br><br>${c.reply_draft||''}<br><br><span style="color:#6f6a63;font-size:13px">${reasons}<br>실행 계획: ${actions}<br>${guide}</span>`);
+  const row=document.createElement('div');
+  row.style.cssText='display:flex;gap:7px;margin-top:12px';
+  if(risk==='yellow'){
+    row.innerHTML=`<button class="approve" style="flex:1">도장 찍기</button><button>수정</button><button class="reject">반려</button>`;
+    const [approve,edit,reject]=row.children;
+    approve.onclick=async()=>{await decide(c.plan_id,'approve');chatAdd('승인했습니다. 실행했어요.');chatNext(risk)};
+    edit.onclick=async()=>{await decide(c.plan_id,'edit');chatAdd('수정 요청으로 기록했습니다.');chatNext(risk)};
+    reject.onclick=async()=>{await decide(c.plan_id,'reject');chatAdd('반려했습니다. 담당자 확인으로 넘겼어요.');chatNext(risk)};
+  }else{
+    row.innerHTML=`<button class="primary" style="flex:1">확인했어요, 다음</button>`;
+    row.children[0].onclick=()=>chatNext(risk);
+  }
+  box.appendChild(row);
 }
 load('yellow');
 </script>
