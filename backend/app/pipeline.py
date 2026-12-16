@@ -50,14 +50,10 @@ def rag(db, body, limit=3):
     scored = []
     for doc in docs:
         text = doc["title"] + " " + doc["body"]
-        score = sum(1 for w in words if len(w) >= 2 and w in text)
+        score = sum(1 for w in words if len(w) >= 2 and (w in text or any(w.startswith(k) for k in ["교환","환불","배송","재고","구성품","파손"] if k in text)))
         if score: scored.append((score, doc))
     scored.sort(key=lambda x: -x[0])
-    result = [doc for _, doc in scored[:limit]]
-    if not result:
-        policy_docs = [d for d in docs if d["kind"] == "policy"]
-        result = policy_docs[:1]
-    return result
+    return [doc for _, doc in scored[:limit]]
 
 DEFAULT_ACTIONS = {
     "delivery": [{"tool": "lookup_delivery"}],
