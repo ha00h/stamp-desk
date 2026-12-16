@@ -90,12 +90,14 @@
 
 </div>
 <div id="view-chat" class="view">
-<div class="panel" style="max-width:760px">
-  <h3>에이전트와 처리하기</h3>
-  <div id="chatLog" style="display:flex;flex-direction:column;gap:10px;min-height:300px"></div>
-  <div style="display:flex;gap:8px;margin-top:16px;flex-wrap:wrap">
+<div style="max-width:760px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;height:calc(100vh - 40px)">
+  <div id="chatLog" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:20px 4px"></div>
+  <div style="display:flex;gap:8px;padding:14px 0 20px;flex-wrap:wrap">
     <button class="primary" onclick="chatFetch('yellow')">승인 대기 가져오기</button>
     <button onclick="chatFetch('red')">담당자 확인 가져오기</button>
+    <input id="chatInput" placeholder="에이전트에게 말하기" style="flex:1;min-width:180px;border:1px solid var(--line);border-radius:999px;padding:10px 16px;font-size:14px;background:var(--card)"
+      onkeydown="if(event.key==='Enter')chatSend()">
+    <button onclick="chatSend()">보내기</button>
   </div>
 </div>
 </div>
@@ -229,6 +231,13 @@ function chatNext(risk){
     row.children[0].onclick=()=>chatNext(risk);
   }
   box.appendChild(row);
+}
+function chatSend(){
+  const input=$('chatInput'); const text=input.value.trim(); if(!text)return;
+  input.value=''; chatAdd(text,'right');
+  if(text.includes('승인')) chatFetch('yellow');
+  else if(text.includes('담당자')||text.includes('확인')) chatFetch('red');
+  else chatAdd('승인 대기나 담당자 확인 건을 가져올 수 있습니다. 아래 버튼을 눌러보세요.');
 }
 load('');
 </script>
