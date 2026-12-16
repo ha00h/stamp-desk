@@ -22,7 +22,10 @@
   .filters{margin-left:auto;display:flex;gap:6px}
   .filters button.on{background:var(--ink);color:#fff}
   main{padding:0 28px 28px}
-  .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:start}
+  .col{background:rgba(25,24,23,.03);border:1px solid var(--line);border-radius:18px;padding:14px;min-height:200px}
+  .col h3{margin:2px 4px 12px;font-size:15px}
+  .col .stack{display:flex;flex-direction:column;gap:12px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 18px 18px 22px;position:relative;box-shadow:0 1px 3px rgba(25,24,23,.04)}
   .card::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:5px;border-radius:3px;background:#ccc}
   .card.green::before{background:var(--green)} .card.yellow::before{background:var(--yellow)} .card.red::before{background:var(--red)}
@@ -137,8 +140,7 @@ async function load(risk){
   const s=await api('/metrics/summary');
   $('summary').textContent=s.summary;
   const m=await api('/metrics/daily'); $('yellowCount').textContent=m.by_risk.yellow||0; $('redCount').textContent=m.by_risk.red||0;
-  if(!cards.length){$('cards').innerHTML='<div class="empty">표시할 카드가 없습니다.</div>';return}
-  $('cards').innerHTML=cards.map(c=>{
+  const cardHtml=c=>{
     const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
     const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ')||'없음';
     const buttons=c.risk_level==='yellow'&&c.status==='awaiting_approval'
@@ -150,11 +152,15 @@ async function load(risk){
       <span>${c.channel}</span><span>·</span><span>${CAT[c.category]||c.category||''}</span></div>
       <div class="body">${c.body}</div>
       <div class="reply">${c.reply_draft||''}</div>
-      <div class="reasons">${reasons}<br>실행 계획: ${actions}<br>채널: ${c.channel} · 고객: ${c.customer_ref} · 상태: ${c.status==='awaiting_approval'?'승인 대기':c.status==='closed'?'처리 완료':'담당자 확인 중'}</div>${buttons}</article>`;
-  }).join('');
-  $('sms').innerHTML=yellow.length
-    ? yellow.slice(0,3).map(c=>`<div class="bubble">[Stamp Desk] 승인 대기<br>${c.body}<br>답장 "승인"이면 실행됩니다.</div>`).join('')
-    : '<div class="bubble">승인 대기 건이 없습니다.</div>';
+      <div class="reasons">${reasons}<br>실행 계획: ${actions}<br>채널: ${c.channel} · 고객: ${c.customer_ref}</div>${buttons}</article>`;
+  };
+  const cols=[
+    ['승인 대기',cards.filter(c=>c.status==='awaiting_approval')],
+    ['담당자 확인',cards.filter(c=>c.status==='escalated')],
+    ['처리 완료',cards.filter(c=>c.status==='closed')],
+  ];
+  $('cards').innerHTML=cols.map(([title,list])=>
+    `<section class="col"><h3>${title} (${list.length})</h3><div class="stack">${list.map(cardHtml).join('')||'<div class="empty">없음</div>'}</div></section>`).join('');
 }
 async function toggleAdmin(){
   const el=$('admin');
