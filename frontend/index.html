@@ -116,45 +116,7 @@ async function decide(planId,decision){
   await api(`/plans/${planId}/${decision}`,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({approver:'상담원',idempotency_key:planId+'-'+decision+'-'+Date.now(),
       edit_note:decision==='edit'?'상담원 수정':null})});
-  async function toggleAdmin(){
-  const el=$('admin');
-  if(el.style.display!=='none'){el.style.display='none';return}
-  const [prompts,docs,policy]=await Promise.all([api('/admin/prompts'),api('/admin/documents'),api('/admin/policy')]);
-  el.innerHTML='<h3 style="margin:0 0 10px">프롬프트 (prompts.json)</h3>'
-    +Object.entries(prompts).map(([k,v])=>`<p style="font-size:13px;line-height:1.6"><b>${k}</b><br>${v}</p>`).join('')
-    +'<h3 style="margin:16px 0 10px">정책 (DB, 버전 '+policy.version+')</h3>'
-    +`<p style="font-size:13px;line-height:1.6">자동 환불 한도 ${policy.auto_refund_limit.toLocaleString()}원 · 교환 기간 ${policy.exchange_window_days}일 · 쿠폰 최대 ${policy.coupon_max_amount.toLocaleString()}원<br>위험 키워드: ${policy.escalate_keywords.join(', ')}</p>`
-    +'<h3 style="margin:16px 0 10px">RAG 문서 (DB)</h3>'
-    +docs.map(d=>`<p style="font-size:13px;line-height:1.6"><b>[${d.kind}] ${d.title}</b><br>${d.body}</p>`).join('');
-  el.style.display='block';
-}
-async function showView(name,btn){
-  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
-  document.getElementById('view-'+name).classList.add('active');
-  document.querySelectorAll('aside nav button').forEach(b=>b.classList.remove('active'));
-  if(btn)btn.classList.add('active');
-  if(name==='metrics'){
-    const m=await api('/metrics/daily');
-    document.getElementById('metricsPanel').innerHTML='<h3>오늘 지표</h3>'
-      +`<p>문의 ${m.total_inquiries}건 · 자동 처리 ${Math.round(m.auto_rate*100)}% · 사람 넘김 ${Math.round(m.escalation_rate*100)}% · 평균 ${m.avg_latency_ms}ms</p>`
-      +'<p>분류별: '+Object.entries(m.by_category).map(([k,v])=>k+' '+v+'건').join(' · ')+'</p>';
-  }
-  if(name==='products'){
-    const list=await api('/products');
-    document.getElementById('productsPanel').innerHTML='<h3>상품·재고 (쇼핑몰 DB 참조)</h3><table><tr><th>상품</th><th>가격</th><th>재고</th><th>인원</th><th>시간</th></tr>'
-      +list.map(p=>`<tr><td>${p.name}</td><td>${p.price.toLocaleString()}원</td><td>${p.stock||'품절'}</td><td>${p.players_min}~${p.players_max}인</td><td>약 ${p.play_time}분</td></tr>`).join('')+'</table>';
-  }
-  if(name==='admin'){
-    const [prompts,docs,policy]=await Promise.all([api('/admin/prompts'),api('/admin/documents'),api('/admin/policy')]);
-    document.getElementById('adminPanel').innerHTML='<h3>프롬프트 (prompts.json)</h3>'
-      +Object.entries(prompts).filter(([k])=>k!=='allowed_terms').map(([k,v])=>`<p style="font-size:13px;line-height:1.6"><b>${k}</b><br>${v}</p>`).join('')
-      +'<h3 style="margin-top:18px">정책 (DB, 버전 '+policy.version+')</h3>'
-      +`<p style="font-size:13px">자동 환불 한도 ${policy.auto_refund_limit.toLocaleString()}원 · 교환 기간 ${policy.exchange_window_days}일 · 위험 키워드 ${policy.escalate_keywords.join(', ')}</p>`
-      +'<h3 style="margin-top:18px">RAG 문서 (DB)</h3>'
-      +docs.map(d=>`<p style="font-size:13px;line-height:1.6"><b>[${d.kind}] ${d.title}</b><br>${d.body}</p>`).join('');
-  }
-}
-load('yellow');
+  load('yellow');
 }
 async function load(risk){
   document.querySelectorAll('#filters button').forEach(b=>b.classList.toggle('on',b.dataset.risk===risk));
