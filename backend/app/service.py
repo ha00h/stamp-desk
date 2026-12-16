@@ -109,6 +109,22 @@ def metrics(db):
     by_risk = {r["risk_level"]: r["c"] for r in db.all(
         "SELECT risk_level, COUNT(*) c FROM plan WHERE version=(SELECT MAX(version) FROM plan p2 WHERE p2.inquiry_id=plan.inquiry_id) GROUP BY risk_level")}
     decisions = {r["decision"]: r["c"] for r in db.all("SELECT decision, COUNT(*) c FROM approval GROUP BY decision")}
+    decided = sum(decisions.values()) or 1
+    latency = db.one("SELECT AVG(latency_ms) a FROM plan WHERE latency_ms>0")["a"] or 0
+    by_model = {r["model"]: r["c"] for r in db.all("SELECT model, COUNT(*) c FROM plan GROUP BY model")}
+    by_category = {r["category"]: r["c"] for r in db.all(
+        "SELECT category, COUNT(*) c FROM inquiry WHERE category IS NOT NULL GROUP BY category")}
     return {"total_inquiries": total, "by_risk": by_risk, "decisions": decisions,
             "auto_rate": by_risk.get("green", 0) / total,
-            "escalation_rate": by_risk.get("red", 0) / total}
+            "approval_rate": decisions.get("approved", 0) / decided,
+            "edit_rate": decisions.get("edited", 0) / decided,
+            "escalation_rate": by_risk.get("red", 0) / total,
+            "guardrail_block_rate": by_risk.get("red", 0) / total,
+            "avg_latency_ms": round(latency), "by_model": by_model, "by_category": by_category}
+
+def daily_summary(db):
+    m = metrics(db)
+    return (f"오늘 문의 {m['total_inquiries']}건 중 자동 처리 {m['by_risk'].get('green',0)}건"
+            f"({m['auto_rate']*100:.0f}%), 승인 대기 {m['by_risk'].get('yellow',0)}건, "
+            f"사람 넘김 {m['by_risk'].get('red',0)}건({m['escalation_rate']*100:.0f}%). "
+            f"평균 처리 시간 {m['avg_latency_ms']}ms.")

@@ -76,3 +76,7 @@ def run_pipeline(limit: int = 100):
 @app.get("/")
 def index():
     return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "index.html")
+
+@app.get("/metrics/summary")
+def summary():
+    return {"summary": service.daily_summary(db), "metrics": service.metrics(db)}

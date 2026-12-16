@@ -39,7 +39,7 @@
   <button onclick="load('yellow')">승인 대기</button>
   <button onclick="load('green')">자동 처리</button>
   <button onclick="load('red')">사람 넘김</button>
-  <span class="metrics" id="metrics"></span>
+  <span class="metrics" id="metrics"></span><button onclick="showSummary()">일일 요약</button>
 </div>
 <main>
   <section class="cards" id="cards"><div class="empty">문의를 받고 AI 처리안을 만들어보세요.</div></section>
@@ -79,6 +79,7 @@ async function load(risk){
     ? yellow.slice(0,3).map(c=>`<div class="bubble">[Stamp Desk] 승인 대기: ${c.body}<br>답장 "승인"이면 실행됩니다.</div>`).join('')
     : '<div class="bubble">승인 대기 건이 없습니다.</div>';
 }
+async function showSummary(){const s=await api('/metrics/summary');alert(s.summary)}
 load('');
 </script>
 </body>
