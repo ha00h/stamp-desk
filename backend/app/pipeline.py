@@ -6,8 +6,9 @@ from .seed import TENANT
 CATEGORIES = ["delivery", "exchange", "refund", "product", "other"]
 CLASSIFY_SCHEMA = {"type": "object", "properties": {
     "category": {"type": "string", "enum": CATEGORIES},
-    "urgency": {"type": "string", "enum": ["low", "normal", "high"]}},
-    "required": ["category", "urgency"], "additionalProperties": False}
+    "urgency": {"type": "string", "enum": ["low", "normal", "high"]},
+    "secondary_category": {"type": ["string", "null"], "enum": CATEGORIES + [None]}},
+    "required": ["category", "urgency", "secondary_category"], "additionalProperties": False}
 PLAN_SCHEMA = {"type": "object", "properties": {
     "reply_draft": {"type": "string"},
     "actions": {"type": "array", "items": {"type": "object", "properties": {
@@ -21,14 +22,14 @@ RULES = [("refund", ["환불"]), ("exchange", ["교환", "누락", "휘어", "�
 def classify(body):
     out = llm.chat_json(
         "쇼핑몰 문의를 분류해 JSON으로만 답하라. 배송 조회·주소 변경·배송 지연은 delivery, "
-        "교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환 질문은 product, 어디에도 안 맞으면 other.",
+        "교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환 질문은 product, 어디에도 안 맞으면 other. 두 가지 용건이 섞이면 주된 것을 category, 나머지를 secondary_category에 넣어라. 하나면 secondary_category는 null.",
         body, CLASSIFY_SCHEMA)
     if out and out.get("category") in CATEGORIES:
-        return out["category"], out.get("urgency", "normal"), "local-qwen"
+        return out["category"], out.get("urgency", "normal"), "local-qwen", out.get("secondary_category")
     for category, keywords in RULES:
         if any(k in body for k in keywords):
-            return category, "normal", "rule-fallback"
-    return "other", "normal", "rule-fallback"
+            return category, "normal", "rule-fallback", None
+    return "other", "normal", "rule-fallback", None
 
 def rag(db, body, limit=3):
     """Keyword RAG over product/policy documents. Returns evidence doc ids.
@@ -59,7 +60,7 @@ def process(db, inquiry_id):
     """Full pipeline for one inquiry. Returns created plan."""
     started = time.time()
     inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
-    category, urgency, model = classify(inquiry["body"])
+    category, urgency, model, secondary = classify(inquiry["body"])
     db.execute("UPDATE inquiry SET category=?, urgency=?, status='classifying' WHERE id=?",
                (category, urgency, inquiry_id))
     evidence = rag(db, inquiry["body"])
@@ -68,7 +69,7 @@ def process(db, inquiry_id):
         "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하라. 답변은 반드시 올바른 한국어로만 작성하고, 외국어·깨진 글자를 섞지 마라. 행동은 분류에 맞게 하나만 골라라: "
         "delivery 조회는 lookup_delivery, 주소 변경은 change_address, exchange는 create_exchange, "
         "refund는 create_refund, product는 check_stock. 답변은 반드시 올바른 한국어로만, 맞춤법을 정확히 지켜 2문장 이내로 짧게 써라. ",
-        f"문의: {inquiry['body']}\n분류: {category}\n근거 문서:\n{evidence_text}",
+        f"문의: {inquiry['body']}\n분류: {category}" + (f" + {secondary}" if secondary else "") + f"\n근거 문서:\n{evidence_text}",
         PLAN_SCHEMA)
     if out and out.get("actions") is not None:
         reply, actions = out["reply_draft"], out["actions"]
