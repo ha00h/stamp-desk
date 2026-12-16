@@ -16,6 +16,8 @@ def policy(db):
 def guardrail(db, inquiry, actions, evidence_ids, amount=0):
     """Returns (risk_level, reasons). Order: red -> yellow -> green."""
     pol = policy(db); reasons = []
+    if inquiry.get("category") == "other":
+        return "red", ["분류 범위 밖 문의 → 사람에게 넘김"]
     tools = [a["tool"] for a in actions]
     unknown = [t for t in tools if t not in ALLOWED_TOOLS]
     if unknown:

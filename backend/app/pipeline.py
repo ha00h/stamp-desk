@@ -3,7 +3,7 @@ import re, time
 from . import llm, service
 from .seed import TENANT
 
-CATEGORIES = ["delivery", "exchange", "refund", "product"]
+CATEGORIES = ["delivery", "exchange", "refund", "product", "other"]
 CLASSIFY_SCHEMA = {"type": "object", "properties": {
     "category": {"type": "string", "enum": CATEGORIES},
     "urgency": {"type": "string", "enum": ["low", "normal", "high"]}},
@@ -21,14 +21,14 @@ RULES = [("refund", ["환불"]), ("exchange", ["교환", "누락", "휘어", "�
 def classify(body):
     out = llm.chat_json(
         "쇼핑몰 문의를 분류해 JSON으로만 답하라. 배송 조회·주소 변경·배송 지연은 delivery, "
-        "교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환 질문은 product.",
+        "교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환 질문은 product, 어디에도 안 맞으면 other.",
         body, CLASSIFY_SCHEMA)
     if out and out.get("category") in CATEGORIES:
         return out["category"], out.get("urgency", "normal"), "local-qwen"
     for category, keywords in RULES:
         if any(k in body for k in keywords):
             return category, "normal", "rule-fallback"
-    return "product", "normal", "rule-fallback"
+    return "other", "normal", "rule-fallback"
 
 def rag(db, body, limit=3):
     """Keyword RAG over product/policy documents. Returns evidence doc ids.
@@ -52,6 +52,7 @@ DEFAULT_ACTIONS = {
     "exchange": [{"tool": "create_exchange"}],
     "refund": [{"tool": "create_refund"}],
     "product": [{"tool": "check_stock"}],
+    "other": [],
 }
 
 def process(db, inquiry_id):
