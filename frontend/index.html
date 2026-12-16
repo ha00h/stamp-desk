@@ -20,7 +20,7 @@
   button.primary{background:var(--ink);color:#f7f2e7;border-color:var(--ink);font-weight:600}
   .filters{margin-left:auto;display:flex;gap:6px}
   .filters button.on{background:var(--ink);color:#fff}
-  main{display:grid;grid-template-columns:1fr 330px;gap:18px;padding:0 28px 28px;align-items:start}
+  main{padding:0 28px 28px}
   .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:14px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 18px 18px 22px;position:relative;box-shadow:0 1px 3px rgba(25,24,23,.04)}
   .card::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:5px;border-radius:3px;background:#ccc}
@@ -89,8 +89,7 @@
 </div>
 <main>
   <section class="cards" id="cards"><div class="empty">밤사이 문의를 받아보세요.</div></section>
-  <div class="sms"><h2>문자 승인</h2><p>승인 대기 건은 문자로도 알려드립니다.</p><div id="sms"></div></div>
-</main>
+  </main>
 
 </div>
 <div id="view-metrics" class="view"><div class="panel" id="metricsPanel">불러오는 중…</div></div>
@@ -125,7 +124,7 @@ async function load(risk){
   const cards=await api('/inbox'+(risk?('?risk='+risk):''));
   const s=await api('/metrics/summary');
   $('summary').textContent=s.summary;
-  if(!cards.length){$('cards').innerHTML='<div class="empty">표시할 카드가 없습니다.</div>';$('sms').innerHTML='<div class="bubble">승인 대기 건이 없습니다.</div>';return}
+  if(!cards.length){$('cards').innerHTML='<div class="empty">표시할 카드가 없습니다.</div>';return}
   $('cards').innerHTML=cards.map(c=>{
     const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
     const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ')||'없음';
@@ -138,9 +137,8 @@ async function load(risk){
       <span>${c.channel}</span><span>·</span><span>${CAT[c.category]||c.category||''}</span></div>
       <div class="body">${c.body}</div>
       <div class="reply">${c.reply_draft||''}</div>
-      <div class="reasons">${reasons}<br>실행 계획: ${actions}</div>${buttons}</article>`;
+      <div class="reasons">${reasons}<br>실행 계획: ${actions}<br>채널: ${c.channel} · 고객: ${c.customer_ref} · 상태: ${c.status==='awaiting_approval'?'승인 대기':c.status==='closed'?'처리 완료':'담당자 확인 중'}</div>${buttons}</article>`;
   }).join('');
-  const yellow=cards.filter(c=>c.risk_level==='yellow'&&c.status==='awaiting_approval');
   $('sms').innerHTML=yellow.length
     ? yellow.slice(0,3).map(c=>`<div class="bubble">[Stamp Desk] 승인 대기<br>${c.body}<br>답장 "승인"이면 실행됩니다.</div>`).join('')
     : '<div class="bubble">승인 대기 건이 없습니다.</div>';
