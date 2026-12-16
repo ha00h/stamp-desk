@@ -15,7 +15,7 @@ class InquiryIn(BaseModel):
 class PlanIn(BaseModel):
     reply_draft: str; actions: list; evidence_ids: list = []; amount: int = 0
 class DecisionIn(BaseModel):
-    approver: str; idempotency_key: str; edit_note: str | None = None
+    approver: str; idempotency_key: str; edit_note: str = None
 
 @app.post("/inquiries")
 def create_inquiry(body: InquiryIn):
@@ -33,7 +33,7 @@ def make_plan(inquiry_id: str, body: PlanIn):
         raise HTTPException(400, str(e))
 
 @app.get("/inbox")
-def get_inbox(risk: str | None = None):
+def get_inbox(risk: str = None):
     return service.inbox(db, risk)
 
 @app.post("/plans/{plan_id}/{decision}")
