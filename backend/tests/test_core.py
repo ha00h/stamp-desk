@@ -57,3 +57,18 @@ class SimulatorTest(unittest.TestCase):
         self.assertEqual(a["body"], "배송 언제 와요?")
         b = simulator.receive(self.db, "coupang", {"buyer_id": "c1", "inquiry_content": "환불요"})
         self.assertEqual(b["channel"], "coupang")
+
+class PipelineTest(unittest.TestCase):
+    def setUp(self):
+        self.db = DB(); seed(self.db)
+    def test_pipeline_all_seed_inquiries(self):
+        from app import pipeline
+        plans = pipeline.process_pending(self.db)
+        self.assertEqual(len(plans), 12)
+        risks = [p["risk_level"] for p in plans]
+        self.assertIn("green", risks); self.assertIn("yellow", risks); self.assertIn("red", risks)
+    def test_burst_then_pipeline(self):
+        from app import simulator, pipeline
+        simulator.burst(self.db, 100, seed_value=3)
+        plans = pipeline.process_pending(self.db, limit=200)
+        self.assertEqual(len(plans), 112)

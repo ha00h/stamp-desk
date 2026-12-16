@@ -3,7 +3,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from .db import DB, uid, now
 from .seed import seed, TENANT
-from . import service, simulator
+from . import service, simulator, pipeline
 
 db = DB("stamp_desk.db"); seed(db)
 app = FastAPI(title="Stamp Desk")
@@ -64,3 +64,9 @@ def burst(body: BurstIn):
 @app.post("/channels/{channel}/webhook")
 def channel_webhook(channel: str, payload: dict):
     return simulator.receive(db, channel, payload)
+
+@app.post("/pipeline/run")
+def run_pipeline(limit: int = 100):
+    plans = pipeline.process_pending(db, limit)
+    return {"processed": len(plans),
+            "by_risk": {r: sum(1 for p in plans if p["risk_level"] == r) for r in ("green", "yellow", "red")}}
