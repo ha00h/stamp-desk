@@ -15,7 +15,7 @@
     padding:0 8px;margin-left:8px;transform:rotate(-3deg);font-size:15px;vertical-align:middle}
   header p{margin:4px 0 0;opacity:.75;font-size:14px}
   .summary{font-size:13px;opacity:.85;text-align:right;max-width:420px}
-  .bar{padding:14px 28px;display:flex;justify-content:flex-end;align-items:center}
+  .bar{padding:14px 28px;display:flex;justify-content:flex-start;align-items:center}
   button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:14px}
   button:hover{border-color:var(--ink)}
   button.primary{background:var(--ink);color:#f7f2e7;border-color:var(--ink);font-weight:600}
@@ -84,7 +84,7 @@
   <div class="filters" id="filters">
     <button data-risk="" onclick="load('')">전체</button>
     <button data-risk="green" onclick="load('green')">자동 처리</button>
-    <button data-risk="yellow" onclick="load('yellow')">승인 대기</button>
+    <button data-risk="yellow" onclick="load('yellow')">승인 대기 (<span id="yellowCount">0</span>)</button>
     <button data-risk="red" onclick="load('red')">담당자 확인</button>
   </div>
 </div>
@@ -125,6 +125,7 @@ async function load(risk){
   const cards=await api('/inbox'+(risk?('?risk='+risk):''));
   const s=await api('/metrics/summary');
   $('summary').textContent=s.summary;
+  const m=await api('/metrics/daily'); $('yellowCount').textContent=m.by_risk.yellow||0;
   if(!cards.length){$('cards').innerHTML='<div class="empty">표시할 카드가 없습니다.</div>';return}
   $('cards').innerHTML=cards.map(c=>{
     const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
