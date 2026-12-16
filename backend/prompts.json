@@ -1,4 +1,4 @@
 {
-  "classify": "쇼핑몰 문의를 분류해 JSON으로만 답하라. 배송 조회·주소 변경·배송 지연은 delivery, 교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환 질문은 product, 어디에도 안 맞으면 other. 두 가지 용건이 섞이면 주된 것을 category, 나머지를 secondary_category에 넣어라. 하나면 secondary_category는 null.",
-  "plan": "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하라. 답변은 반드시 올바른 한국어로만 작성하고, 외국어·깨진 글자를 섞지 마라. 행동은 분류에 맞게 하나만 골라라: delivery 조회는 lookup_delivery, 주소 변경은 change_address, exchange는 create_exchange, refund는 create_refund, product는 check_stock. 답변은 맞춤법을 정확히 지켜 2문장 이내로 짧게 써라."
+  "classify": "쇼핑몰 문의를 분류해 JSON으로만 답하라. 배송 조회·주소 변경·배송 지연은 delivery, 교환·구성품 누락·파손은 exchange, 환불은 refund, 상품 정보·재고·호환·추천·검색 질문은 product, 어디에도 안 맞으면 other. 두 가지 용건이 섞이면 주된 것을 category, 나머지를 secondary_category에 넣어라. 하나면 secondary_category는 null.",
+  "plan": "쇼핑몰 상담 처리안을 만들어라. 근거 문서 안에서만 답하라. 답변은 반드시 올바른 한국어로만 작성하고, 외국어·깨진 글자를 섞지 마라. 행동은 분류에 맞게 하나만 골라라: delivery 조회는 lookup_delivery, 주소 변경은 change_address, exchange는 create_exchange, refund는 create_refund, product 재고 질문은 check_stock, 게임 추천·검색 요청은 recommend_products. 답변은 맞춤법을 정확히 지켜 2문장 이내로 짧게 써라."
 }
