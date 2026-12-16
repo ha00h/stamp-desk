@@ -15,7 +15,7 @@ PLAN_SCHEMA = {"type": "object", "properties": {
         "required": ["tool"], "additionalProperties": False}}},
     "required": ["reply_draft", "actions"], "additionalProperties": False}
 
-RULES = [("refund", ["환불"]), ("exchange", ["교환", "누락", "휘어", "파손"]),
+RULES = [("refund", ["환불"]), ("exchange", ["교환", "누락", "휘어", "파손", "구성품", "없어요"]),
          ("delivery", ["배송", "언제 와", "주소", "늦"]), ("product", ["재고", "몇 명", "호환", "시간"])]
 
 def classify(body):
@@ -41,7 +41,11 @@ def rag(db, body, limit=3):
         score = sum(1 for w in words if len(w) >= 2 and w in text)
         if score: scored.append((score, doc))
     scored.sort(key=lambda x: -x[0])
-    return [doc for _, doc in scored[:limit]]
+    result = [doc for _, doc in scored[:limit]]
+    if not result:
+        policy_docs = [d for d in docs if d["kind"] == "policy"]
+        result = policy_docs[:1]
+    return result
 
 DEFAULT_ACTIONS = {
     "delivery": [{"tool": "lookup_delivery"}],
