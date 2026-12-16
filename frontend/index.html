@@ -40,11 +40,12 @@
   .empty{color:var(--muted);padding:40px;text-align:center;grid-column:1/-1}
   @media(max-width:860px){main{grid-template-columns:1fr}.sms{position:static}}
   .layout{display:flex;min-height:100vh}
-  aside{width:220px;background:#191817;color:#f7f2e7;padding:22px 16px;position:sticky;top:0;height:100vh;box-sizing:border-box}
-  aside h1{font-size:20px;margin:0 0 4px}
-  aside .sub{font-size:12px;opacity:.7;margin-bottom:22px}
-  aside nav{display:flex;flex-direction:column;gap:6px}
-  aside nav button{background:transparent;color:#f7f2e7;border:0;text-align:left;padding:11px 14px;border-radius:10px;font-size:14.5px;cursor:pointer}
+  aside{width:76px;background:#191817;color:#f7f2e7;padding:22px 16px;position:sticky;top:0;height:100vh;box-sizing:border-box}
+  aside h1{font-size:13px;margin:0 0 4px;text-align:center}
+  aside .sub{display:none}
+  aside nav{display:flex;flex-direction:column;gap:6px;height:calc(100vh - 90px)}
+  aside nav button{background:transparent;color:#f7f2e7;border:0;text-align:center;padding:10px 4px;border-radius:12px;font-size:11px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px}
+  aside nav .ico{font-size:20px;line-height:1}
   aside nav button.active{background:rgba(247,242,231,.14);font-weight:700}
   aside nav button:hover{background:rgba(247,242,231,.08)}
   .content{flex:1;min-width:0}
@@ -62,11 +63,12 @@
   <h1>Stamp Desk</h1>
   <div class="sub">AI가 일하고, 사람은 도장만 찍습니다.</div>
   <nav>
-    <button class="active" onclick="showView('inbox',this)">승인 인박스</button>
-    <button onclick="showView('metrics',this)">지표</button>
-    <button onclick="showView('products',this)">상품·재고</button>
-    <button onclick="showView('admin',this)">프롬프트·정책</button>
-    <button onclick="window.open('/shop','_blank')">쇼핑몰 보기</button>
+    <button class="active" onclick="showView('inbox',this)"><span class="ico">✓</span>인박스</button>
+    <button onclick="showView('metrics',this)"><span class="ico">◔</span>지표</button>
+    <button onclick="showView('products',this)"><span class="ico">▦</span>상품</button>
+    <button onclick="window.open('/shop','_blank')"><span class="ico">⌂</span>쇼핑몰</button>
+    <div style="flex:1"></div>
+    <button onclick="showView('admin',this)"><span class="ico">⚙</span>설정</button>
   </nav>
 </aside>
 <div class="content">
