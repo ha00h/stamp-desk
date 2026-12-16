@@ -154,6 +154,25 @@ async function load(risk){
   $('cards').innerHTML=cols.map(([title,list])=>
     `<section class="col"><h3>${title} (${list.length})</h3><div class="stack">${list.map(cardHtml).join('')||'<div class="empty">없음</div>'}</div></section>`).join('');
 }
+async function loadProducts(){
+  const inv=await api('/admin/inventory');
+  const rows=inv.products.map(p=>`<tr><td>${p.name}</td><td>${p.price.toLocaleString()}원</td><td>${p.stock}개</td>
+    <td><button onclick="adjustStock('${p.id}',1)">+1</button> <button onclick="adjustStock('${p.id}',-1)">-1</button></td></tr>`).join('');
+  $('productsPanel').innerHTML=`<h3>재고 관리</h3>
+    <p>재고 부족 ${inv.low_stock.length}개 · 품절 ${inv.out_of_stock.length}개</p>
+    <table style="width:100%;border-collapse:collapse"><tr><th align="left">상품</th><th align="left">가격</th><th align="left">재고</th><th></th></tr>${rows}</table>
+    <h3 style="margin-top:20px">상품 등록</h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="newName" placeholder="상품명"><input id="newPrice" placeholder="가격" type="number">
+      <input id="newStock" placeholder="재고" type="number"><button class="primary" onclick="createProduct()">등록</button>
+    </div>`;
+}
+async function adjustStock(id,delta){await api('/admin/products/'+id+'/stock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({delta})});loadProducts()}
+async function createProduct(){
+  await api('/admin/products',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:$('newName').value,price:+$('newPrice').value,stock:+$('newStock').value})});
+  loadProducts();
+}
 async function loadAdmin(){
   const [tenant,channels,audit,policy]=await Promise.all([api('/admin/tenant'),api('/admin/channels'),api('/admin/audit'),api('/admin/policy')]);
   $('adminPanel').innerHTML=
@@ -185,20 +204,12 @@ async function showView(name,btn){
       +`<p>문의 ${m.total_inquiries}건 · 자동 처리 ${Math.round(m.auto_rate*100)}% · 사람 넘김 ${Math.round(m.escalation_rate*100)}% · 평균 ${m.avg_latency_ms}ms</p>`
       +'<p>분류별: '+Object.entries(m.by_category).map(([k,v])=>k+' '+v+'건').join(' · ')+'</p>';
   }
-  if(name==='products'){
+  if(name==='products') loadProducts(); else if(false){
     const list=await api('/products');
     document.getElementById('productsPanel').innerHTML='<h3>상품·재고 (쇼핑몰 DB 참조)</h3><table><tr><th>상품</th><th>가격</th><th>재고</th><th>인원</th><th>시간</th></tr>'
       +list.map(p=>`<tr><td>${p.name}</td><td>${p.price.toLocaleString()}원</td><td>${p.stock||'품절'}</td><td>${p.players_min}~${p.players_max}인</td><td>약 ${p.play_time}분</td></tr>`).join('')+'</table>';
   }
-  if(name==='admin'){
-    const [prompts,docs,policy]=await Promise.all([api('/admin/prompts'),api('/admin/documents'),api('/admin/policy')]);
-    document.getElementById('adminPanel').innerHTML='<h3>프롬프트 (prompts.json)</h3>'
-      +Object.entries(prompts).filter(([k])=>k!=='allowed_terms').map(([k,v])=>`<p style="font-size:13px;line-height:1.6"><b>${k}</b><br>${v}</p>`).join('')
-      +'<h3 style="margin-top:18px">정책 (DB, 버전 '+policy.version+')</h3>'
-      +`<p style="font-size:13px">자동 환불 한도 ${policy.auto_refund_limit.toLocaleString()}원 · 교환 기간 ${policy.exchange_window_days}일 · 위험 키워드 ${policy.escalate_keywords.join(', ')}</p>`
-      +'<h3 style="margin-top:18px">RAG 문서 (DB)</h3>'
-      +docs.map(d=>`<p style="font-size:13px;line-height:1.6"><b>[${d.kind}] ${d.title}</b><br>${d.body}</p>`).join('');
-  }
+  if(name==='admin') loadAdmin();
 }
 let chatQueue=[];
 function chatAdd(html,align){

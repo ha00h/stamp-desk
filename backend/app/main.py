@@ -186,3 +186,36 @@ def admin_channels():
 def admin_tenant():
     return {"tenant_id": TENANT, "name": "보드게임샵", "plan": "pro",
             "approvers": ["상담원", "사장님"], "channels": ["talktalk", "kakao", "coupang"]}
+
+
+class ProductIn(BaseModel):
+    name: str; price: int; stock: int = 0
+    players_min: int = 1; players_max: int = 4
+    play_time: int = 60; weight: float = 2.0; category: str = "가족"
+
+@app.post("/admin/products")
+def create_product(body: ProductIn):
+    pid = uid()
+    db.execute("INSERT INTO product VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+               (pid, TENANT, body.name, body.price, body.stock, body.players_min,
+                body.players_max, body.play_time, body.weight, body.category, None))
+    # 상품 등록 시 RAG 근거 문서도 함께 만든다 (어댑터 동기화 지점)
+    db.execute("INSERT INTO document VALUES (?,?,?,?,?)",
+               (uid(), TENANT, f"{body.name} 상품 설명",
+                f"{body.name} {body.players_min}~{body.players_max}인 {body.play_time}분 난이도 {body.weight} {body.category} 재고 {body.stock}개 가격 {body.price}원", "product"))
+    db.audit(TENANT, "operator", "product_created", "product", pid, {"name": body.name})
+    return db.one("SELECT * FROM product WHERE id=?", (pid,))
+
+@app.post("/admin/products/{product_id}/stock")
+def adjust_stock(product_id: str, payload: dict):
+    delta = int(payload.get("delta", 0))
+    db.execute("UPDATE product SET stock=MAX(stock+?,0) WHERE id=?", (delta, product_id))
+    db.audit(TENANT, "operator", "stock_adjusted", "product", product_id, {"delta": delta})
+    return db.one("SELECT * FROM product WHERE id=?", (product_id,))
+
+@app.get("/admin/inventory")
+def inventory():
+    rows = db.all("SELECT * FROM product ORDER BY stock")
+    return {"products": rows,
+            "low_stock": [r for r in rows if r["stock"] <= 5],
+            "out_of_stock": [r for r in rows if r["stock"] == 0]}
