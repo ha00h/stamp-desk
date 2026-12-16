@@ -99,3 +99,17 @@ def demo_prepare():
     return {"prepared": len(plans),
             "by_risk": {r: sum(1 for p in plans if p["risk_level"] == r) for r in ("green", "yellow", "red")},
             "summary": service.daily_summary(db)}
+
+@app.get("/admin/prompts")
+def admin_prompts():
+    import json as _json
+    from pathlib import Path as _P
+    return _json.loads((_P(__file__).resolve().parents[1] / "prompts.json").read_text(encoding="utf-8"))
+
+@app.get("/admin/documents")
+def admin_documents():
+    return db.all("SELECT id, title, body, kind FROM document ORDER BY kind, title")
+
+@app.get("/admin/policy")
+def admin_policy():
+    return service.policy(db)
