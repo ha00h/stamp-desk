@@ -113,3 +113,16 @@ def admin_documents():
 @app.get("/admin/policy")
 def admin_policy():
     return service.policy(db)
+
+@app.get("/chat")
+def chat_page():
+    return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "chat.html")
+
+@app.get("/inquiries/{inquiry_id}/reply")
+def inquiry_reply(inquiry_id: str):
+    inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
+    if not inquiry: raise HTTPException(404, "inquiry not found")
+    plan = db.one("SELECT * FROM plan WHERE inquiry_id=? ORDER BY version DESC LIMIT 1", (inquiry_id,))
+    return {"status": inquiry["status"],
+            "risk_level": plan["risk_level"] if plan else None,
+            "reply": plan["reply_draft"] if plan else None}
