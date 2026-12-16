@@ -6,7 +6,7 @@ def now(): return datetime.now(timezone.utc).isoformat()
 def uid(): return str(uuid.uuid4())
 
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, tenant_id TEXT, name TEXT, price INTEGER, stock INTEGER, options TEXT);
+CREATE TABLE IF NOT EXISTS product(id TEXT PRIMARY KEY, tenant_id TEXT, name TEXT, price INTEGER, stock INTEGER, players_min INTEGER, players_max INTEGER, play_time INTEGER, weight REAL, category TEXT, options TEXT);
 CREATE TABLE IF NOT EXISTS shop_order(id TEXT PRIMARY KEY, tenant_id TEXT, customer_ref TEXT, product_id TEXT, amount INTEGER, status TEXT, tracking_no TEXT, ordered_at TEXT);
 CREATE TABLE IF NOT EXISTS policy(id TEXT PRIMARY KEY, tenant_id TEXT, version INTEGER, effective_from TEXT, auto_refund_limit INTEGER, exchange_window_days INTEGER, coupon_max_amount INTEGER, escalate_keywords TEXT, require_evidence INTEGER);
 CREATE TABLE IF NOT EXISTS inquiry(id TEXT PRIMARY KEY, tenant_id TEXT, channel TEXT, customer_ref TEXT, body TEXT, category TEXT, urgency TEXT, status TEXT, order_id TEXT, created_at TEXT, updated_at TEXT);

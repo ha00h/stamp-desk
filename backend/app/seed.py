@@ -3,10 +3,13 @@ import json
 from .db import uid, now
 
 TENANT = "boardgame-shop"
+# name, price, stock, players_min, players_max, play_time(min), weight(1-5), category
 PRODUCTS = [
-    ("디센트 2판", 99000, 12), ("글룸헤이븐", 189000, 5),
-    ("브라스: 버밍엄", 72000, 8), ("아크 노바", 85000, 0),
-    ("캐스캐디아", 45000, 20),
+    ("디센트 2판", 99000, 12, 2, 5, 120, 2.9, "모험"),
+    ("글룸헤이븐", 189000, 5, 1, 4, 120, 3.9, "협력"),
+    ("브라스: 버밍엄", 72000, 8, 2, 4, 120, 3.9, "전략"),
+    ("아크 노바", 85000, 0, 1, 4, 120, 3.8, "경영"),
+    ("캐스캐디아", 45000, 20, 1, 4, 30, 1.9, "가족"),
 ]
 DOCUMENTS = [
     ("아크 노바 상품 설명", "아크 노바는 1~4인, 약 90~150분 플레이. 동물원 경영 보드게임.", "product"),
@@ -36,9 +39,9 @@ INQUIRIES = [
 def seed(db):
     if db.one("SELECT id FROM product LIMIT 1"): return
     product_ids = {}
-    for name, price, stock in PRODUCTS:
+    for name, price, stock, pmin, pmax, ptime, weight, cat in PRODUCTS:
         pid = uid(); product_ids[name] = pid
-        db.execute("INSERT INTO product VALUES (?,?,?,?,?,?)", (pid, TENANT, name, price, stock, "{}"))
+        db.execute("INSERT INTO product VALUES (?,?,?,?,?,?,?,?,?,?,?)", (pid, TENANT, name, price, stock, pmin, pmax, ptime, weight, cat, "{}"))
     for title, body, kind in DOCUMENTS:
         db.execute("INSERT INTO document VALUES (?,?,?,?,?)", (uid(), TENANT, title, body, kind))
     db.execute("INSERT INTO policy VALUES (?,?,?,?,?,?,?,?,?)",
@@ -48,7 +51,7 @@ def seed(db):
     for i, (channel, body, category) in enumerate(INQUIRIES):
         customer = f"customer-{i+1}"
         pname = names[i % len(names)]
-        price = dict((n, p) for n, p, s in PRODUCTS)[pname]
+        price = dict((row[0], row[1]) for row in PRODUCTS)[pname]
         oid = uid()
         db.execute("INSERT INTO shop_order VALUES (?,?,?,?,?,?,?,?)",
                    (oid, TENANT, customer, product_ids[pname], price, "shipped", f"TRK{i+1:04d}", now()))

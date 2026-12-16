@@ -126,3 +126,28 @@ def inquiry_reply(inquiry_id: str):
     return {"status": inquiry["status"],
             "risk_level": plan["risk_level"] if plan else None,
             "reply": plan["reply_draft"] if plan else None}
+
+@app.get("/shop")
+def shop_page():
+    return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "shop.html")
+
+@app.get("/products")
+def products(players: int = None, max_time: int = None, max_weight: float = None, category: str = None):
+    rows = db.all("SELECT * FROM product ORDER BY price")
+    def ok(r):
+        if players and not (r["players_min"] <= players <= r["players_max"]): return False
+        if max_time and r["play_time"] > max_time: return False
+        if max_weight and r["weight"] > max_weight: return False
+        if category and r["category"] != category: return False
+        return True
+    return [r for r in rows if ok(r)]
+
+@app.post("/recommend")
+def recommend(payload: dict):
+    text = payload.get("text", "")
+    players = next((int(c) for c in text if c.isdigit()), None)
+    max_time = 60 if any(k in text for k in ("가볍", "짧", "빠른")) else None
+    max_weight = 2.5 if any(k in text for k in ("가볍", "쉬운", "입문")) else None
+    category = next((c for c in ("모험", "협력", "전략", "경영", "가족") if c in text), None)
+    return {"filters": {"players": players, "max_time": max_time, "max_weight": max_weight, "category": category},
+            "products": products(players, max_time, max_weight, category)}
