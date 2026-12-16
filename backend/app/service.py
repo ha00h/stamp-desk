@@ -102,7 +102,7 @@ def inbox(db, risk=None):
     params = ()
     if risk:
         sql += " AND p.risk_level=?"; params = (risk,)
-    return db.all(sql + " ORDER BY i.created_at", params)
+    return db.all(sql + " ORDER BY i.created_at DESC", params)
 
 def metrics(db):
     total = db.one("SELECT COUNT(*) c FROM inquiry")["c"] or 1
