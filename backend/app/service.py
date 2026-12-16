@@ -4,7 +4,7 @@ from .db import uid, now
 from .seed import TENANT
 
 ALLOWED_TOOLS = {"lookup_delivery", "check_stock", "issue_coupon", "create_exchange", "create_refund", "change_address", "recommend_products"}
-READ_ONLY = {"lookup_delivery", "check_stock"}
+READ_ONLY = {"lookup_delivery", "check_stock", "recommend_products"}
 
 class InvalidTransition(Exception): pass
 
