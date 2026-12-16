@@ -84,8 +84,13 @@ def process(db, inquiry_id):
     if out and out.get("actions") is not None:
         reply, actions = out["reply_draft"], out["actions"]
         if re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", reply):
-            # 한글이 아닌 글자(한자·가나)가 섞이면 답변을 버리고 안전한 문구로 교체
-            reply = "문의 확인했습니다. 담당자가 확인해 안내드리겠습니다."
+            # 한글이 아닌 글자가 섞이면 한글만으로 재생성, 그래도 걸리면 안전한 문구로 교체
+            retry = llm.chat_json(_prompts()["plan"] + " 답변은 반드시 한글로만 작성하라. 한자·일본어 글자를 절대 섞지 마라.",
+                f"{context}문의: {inquiry['body']}\n분류: {category}\n근거 문서:\n{evidence_text}", PLAN_SCHEMA)
+            if retry and retry.get("reply_draft") and not re.search(r"[\u4e00-\u9fff\u3040-\u30ff]", retry["reply_draft"]):
+                reply, actions = retry["reply_draft"], retry.get("actions", actions)
+            else:
+                reply = "문의 확인했습니다. 담당자가 확인해 안내드리겠습니다."
     else:
         model = "rule-fallback"
         actions = DEFAULT_ACTIONS[category]
