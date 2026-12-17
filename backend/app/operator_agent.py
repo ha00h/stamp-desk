@@ -219,6 +219,22 @@ def _clean_product_name(name: str) -> str:
     return name
 
 
+def _looks_like_price_token(s: str) -> bool:
+    s = (s or "").strip()
+    return bool(re.fullmatch(r"\d[\d,]*\s*원?", s))
+
+
+def _is_rename_candidate(left: str, right: str) -> bool:
+    """가격을 20000원으로 변경 — rename 아님. 윙스를 윙스팬으로 고쳐 — rename."""
+    if not right or _looks_like_price_token(right):
+        return False
+    if "가격" in left or "재고" in left or "설명" in left:
+        return False
+    if _looks_like_price_token(left):
+        return False
+    return True
+
+
 def _missing_slot_keys(intent: str, args: dict) -> list:
     missing = []
     if intent == "check_stock":
@@ -485,21 +501,26 @@ def _rule_slots(text: str, products) -> dict:
         k in text for k in ("리스트", "목록", "보여줘", "보여 줘", "만 보여")
     )
 
-    # rename pair: 윙스를 윙스팬으로 고쳐 / 아크 노바를 아크노바로 바꿔
+    # rename pair: 윙스를 윙스팬으로 고쳐 — "가격을 20000원으로 변경"은 제외
+    # 왼쪽(을/를)=기존명, 오른쪽(으로)=새이름. 전체문장 known이 새이름을 집어가면 덮어씀.
     pair = re.search(
         r"([가-힣A-Za-z0-9:·\- ]+?)\s*(?:을|를)\s*([가-힣A-Za-z0-9:·\- ]+?)\s*(?:으로|로)\s*(?:고쳐|바꿔|변경|해)",
         text,
     )
     if pair:
-        left, right = pair.group(1).strip(), pair.group(2).strip()
-        left_hit = _match_product_name(left, products) or _clean_product_name(left)
-        if known:
-            out["name"] = known
-        elif left_hit:
-            out["name"] = left_hit
-        right = _clean_product_name(right)
-        if right and right != out["name"]:
-            out["new_name"] = right
+        left, right_raw = pair.group(1).strip(), pair.group(2).strip()
+        if _is_rename_candidate(left, right_raw):
+            right = _clean_product_name(right_raw)
+            left_hit = _match_product_name(left, products)
+            if not left_hit:
+                # "… 잘못됐어 윙스" → 마지막 토큰
+                tail = re.findall(r"[가-힣A-Za-z0-9:·\-]+", left)
+                if tail:
+                    left_hit = _match_product_name(tail[-1], products) or _clean_product_name(tail[-1])
+            if left_hit and not _looks_like_price_token(left_hit):
+                out["name"] = left_hit
+            if right and right != out["name"] and not _looks_like_price_token(right):
+                out["new_name"] = right
 
     # rename: 이름을 윙스팬으로 고쳐 (기존 상품은 known/앞에서 확보)
     if not out["new_name"]:
@@ -509,7 +530,7 @@ def _rule_slots(text: str, products) -> dict:
         )
         if renamed:
             cand = _clean_product_name(renamed.group(1))
-            if cand and cand != out["name"]:
+            if cand and cand != out["name"] and not _looks_like_price_token(cand):
                 out["new_name"] = cand
 
     # register: 이름은 카르카손이야 / 이름 카르카손
@@ -596,8 +617,8 @@ def _write_args(intent: str, out: dict, image_url: str):
         if out.get("stock"):
             args["stock"] = int(out["stock"])
     elif intent == "update_product":
-        # product_name=기존명으로 찾고, name=새 상품명으로 패치
-        if new_name:
+        # product_name=기존명으로 찾고, name=새 상품명으로 패치 (가격 토큰은 이름 아님)
+        if new_name and not _looks_like_price_token(new_name):
             args["name"] = new_name
         if out.get("price"):
             args["price"] = int(out["price"])

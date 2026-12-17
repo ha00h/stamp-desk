@@ -1,5 +1,7 @@
 import sys, unittest
+from unittest.mock import patch
 sys.path.insert(0, "backend")
+from app.adapter import AdapterError
 from app.db import DB
 from app.seed import seed
 from app import operator_agent
@@ -7,6 +9,11 @@ from app import operator_agent
 class OperatorAgentTest(unittest.TestCase):
     def setUp(self):
         self.db = DB(); seed(self.db)
+
+    def _offline(self):
+        return patch.object(
+            operator_agent, "_catalog_from_adapter", side_effect=AdapterError("offline")
+        )
 
     def test_list_products_is_read_branch(self):
         r = operator_agent.handle(self.db, "상품 리스트 가져와")
@@ -113,24 +120,38 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["args"]["name"], "아크 노바")
         self.assertEqual(r["args"]["price"], 79000)
 
-    def test_rename_product(self):
-        r = operator_agent.handle(self.db, "윙스 상품의 이름을 윙스팬으로 고쳐줘")
+    def test_update_price_does_not_rename(self):
+        r = operator_agent.handle(self.db, "글룸헤이븐의 가격을 20000원으로 변경할래")
         self.assertTrue(r["ok"])
         self.assertEqual(r["mode"], "write")
         self.assertEqual(r["intent"], "update_product")
-        self.assertEqual(r["args"]["product_name"], "윙스")
-        self.assertEqual(r["args"]["name"], "윙스팬")
+        self.assertEqual(r["args"]["product_name"], "글룸헤이븐")
+        self.assertEqual(r["args"]["name"], "글룸헤이븐")
+        self.assertEqual(r["args"]["price"], 20000)
+        fields = [c["field"] for c in r["diff"]["changes"]]
+        self.assertIn("price", fields)
+        self.assertNotIn("name", fields)
+
+    def test_rename_product(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "캐스캐디아 상품의 이름을 캐스캐디아 디럭스로 고쳐줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["mode"], "write")
+        self.assertEqual(r["intent"], "update_product")
+        self.assertEqual(r["args"]["product_name"], "캐스캐디아")
+        self.assertEqual(r["args"]["name"], "캐스캐디아 디럭스")
         name_change = next(c for c in r["diff"]["changes"] if c["field"] == "name")
-        self.assertEqual(name_change["before"], "윙스")
-        self.assertEqual(name_change["after"], "윙스팬")
+        self.assertEqual(name_change["before"], "캐스캐디아")
+        self.assertEqual(name_change["after"], "캐스캐디아 디럭스")
 
     def test_rename_with_josa_phrase(self):
-        r = operator_agent.handle(self.db, "상품명이 잘못됐어 윙스를 윙스팬으로 고쳐줘")
+        with self._offline():
+            r = operator_agent.handle(self.db, "상품명이 잘못됐어 캐스캐디아를 캐스캐디아 디럭스로 고쳐줘")
         self.assertTrue(r["ok"])
         self.assertEqual(r["mode"], "write")
         self.assertEqual(r["intent"], "update_product")
-        self.assertEqual(r["args"]["product_name"], "윙스")
-        self.assertEqual(r["args"]["name"], "윙스팬")
+        self.assertEqual(r["args"]["product_name"], "캐스캐디아")
+        self.assertEqual(r["args"]["name"], "캐스캐디아 디럭스")
         self.assertFalse(r["diff"].get("warning"))
 
     def test_hide_product(self):
