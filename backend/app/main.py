@@ -254,7 +254,7 @@ def operator_chat(body: OperatorChatIn):
         "additionalProperties": False}
     out = chat_json("운영자 자연어 요청에서 쇼핑몰 관리 도구와 값을 추출하라. "
                     "등록=register_product, 가격·설명 수정=update_product, 재고 증감=adjust_stock, 비공개=hide_product. "
-                    "없는 숫자는 0, 없는 문자열은 빈 문자열.",
+                    "카테고리는 가족·전략·협력·모험·경영 중 하나. 상품명은 요청에 적힌 이름 그대로. 없는 숫자는 0, 없는 문자열은 빈 문자열.",
                     body.text, schema)
     if not out or out.get("tool") == "unknown" or not out.get("name"):
         return {"ok": False, "message": "어떤 상품을 어떻게 처리할지 알려주세요. 예: '윙스팬 55000원 재고 10개로 등록해줘'"}
