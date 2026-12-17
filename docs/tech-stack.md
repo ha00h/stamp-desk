@@ -11,6 +11,7 @@
 | 키워드 RAG | 상품·정책 근거 검색. 근거가 없으면 가드레일이 빨강으로 넘김 |
 | 규칙 폴백 | LLM이 죽었을 때 분류·기본 액션으로 파이프라인 유지 |
 | React + Vite + TypeScript | 운영 콘솔(`/`), 쇼핑몰(`/shop`), 고객 상담(`/chat`). 개발은 Vite 프록시, 배포는 `frontend/dist`를 FastAPI가 서빙 |
+| 에이전트 전용 분기 (`operator_agent`) | 고객 문의 파이프라인과 분리. 조회(list/inventory)는 즉시, 변경(등록·재고 등)은 승인 카드 |
 | GitHub Pages | 더미 데이터 정적 데모. 실제 LLM 처리는 로컬 실행 |
 
 확장 후보 (현재 스택 아님): 임베딩 RAG(문서·정책이 늘고 키워드 오탐이 쌓이면 — 로컬면 `sqlite-vec` 또는 sentence-transformers, 클라우드면 임베딩 API),

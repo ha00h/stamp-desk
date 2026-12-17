@@ -33,10 +33,10 @@ export type Product = {
   name: string
   price: number
   stock: number
-  players_min: number
-  players_max: number
-  play_time: number
-  weight: number
+  players_min?: number
+  players_max?: number
+  play_time?: number
+  weight?: number
   category: string
 }
 
@@ -46,8 +46,18 @@ export type Inventory = {
   out_of_stock: Product[]
 }
 
+export type OperatorProductRow = {
+  id: string
+  name: string
+  price: number
+  stock: number
+  category: string
+}
+
 export type OperatorChatResult = {
   ok: boolean
+  mode?: 'read' | 'write' | 'ask'
+  intent?: string
   message?: string
   tool?: string
   args?: {
@@ -60,6 +70,10 @@ export type OperatorChatResult = {
   }
   plan_id?: string
   risk_level?: RiskLevel
+  products?: OperatorProductRow[]
+  low_stock?: OperatorProductRow[]
+  out_of_stock?: OperatorProductRow[]
+  trace?: { branch: string; intent: string; source: string }
 }
 
 export type ConsoleView = 'inbox' | 'chat' | 'metrics' | 'products' | 'operator' | 'admin'

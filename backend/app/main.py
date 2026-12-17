@@ -236,42 +236,9 @@ class OperatorChatIn(BaseModel):
 
 @app.post("/operator/chat")
 def operator_chat(body: OperatorChatIn):
-    """에이전트 탭 자연어 운영 요청 -> 승인 직전 처리안"""
-    from .llm import chat_json
-    schema = {"type": "object", "properties": {
-        "tool": {"type": "string", "enum": ["register_product", "update_product", "adjust_stock", "hide_product", "unknown"]},
-        "name": {"type": "string"}, "price": {"type": "integer"},
-        "stock": {"type": "integer"}, "delta": {"type": "integer"},
-        "category": {"type": "string"}, "description": {"type": "string"}},
-        "required": ["tool", "name", "price", "stock", "delta", "category", "description"],
-        "additionalProperties": False}
-    out = chat_json("운영자 자연어 요청에서 쇼핑몰 관리 도구와 값을 추출하라. "
-                    "등록=register_product, 가격·설명 수정=update_product, 재고 증감=adjust_stock, 비공개=hide_product. "
-                    "카테고리는 가족·전략·협력·모험·경영 중 하나. 상품명은 요청에 적힌 이름 그대로. 없는 숫자는 0, 없는 문자열은 빈 문자열.",
-                    body.text, schema)
-    if not out or out.get("tool") == "unknown" or not out.get("name"):
-        return {"ok": False, "message": "어떤 상품을 어떻게 처리할지 알려주세요. 예: '윙스팬 55000원 재고 10개로 등록해줘'"}
-    tool = out["tool"]
-    args = {"name": out["name"], "product_name": out["name"]}
-    if tool == "register_product":
-        args.update(price=out["price"], stock=out["stock"] or 10, image_url=body.image_url,
-                    category=out["category"] or "가족", description=out["description"])
-    elif tool == "update_product":
-        if out["price"]: args["price"] = out["price"]
-        if out["description"]: args["description"] = out["description"]
-        if body.image_url: args["image_url"] = body.image_url
-    elif tool == "adjust_stock":
-        args["delta"] = out["delta"]
-    iid = uid()
-    db.execute("INSERT INTO inquiry VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-               (iid, TENANT, "operator", "operator", body.text, "product", None,
-                "received", None, now(), now()))
-    doc = db.one("SELECT id FROM document LIMIT 1")
-    plan = service.create_plan(db, iid, f"{out['name']} 처리안을 만들었습니다.",
-                               [{"tool": tool, "args": args}],
-                               [doc["id"]] if doc else [], model="operator-chat")
-    return {"ok": True, "tool": tool, "args": args, "plan_id": plan["id"],
-            "risk_level": plan["risk_level"]}
+    """에이전트 전용 분기: 조회는 즉시, 변경은 승인 직전. 고객 문의 파이프라인과 분리."""
+    from . import operator_agent
+    return operator_agent.handle(db, body.text, body.image_url or "")
 
 
 def _spa_index():

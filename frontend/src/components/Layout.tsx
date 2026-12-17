@@ -10,6 +10,39 @@ const NAV: { id: ConsoleView; icon: string; label: string }[] = [
   { id: 'admin', icon: '⚙', label: '설정' },
 ]
 
+const HEADER: Record<
+  ConsoleView,
+  { title: string; stamp?: string; subtitle: string; showSummary?: boolean }
+> = {
+  inbox: {
+    title: '승인 인박스',
+    stamp: '승인',
+    subtitle: '밤사이 쌓인 처리안을 신호등으로 보고 도장만 찍으세요.',
+    showSummary: true,
+  },
+  chat: {
+    title: '에이전트',
+    subtitle: '자연어로 요청하면 승인 직전 처리안까지 만들어 드립니다.',
+  },
+  metrics: {
+    title: '지표',
+    subtitle: '자동 처리율·승인·넘김을 한눈에 봅니다.',
+    showSummary: true,
+  },
+  products: {
+    title: '상품',
+    subtitle: '재고를 확인하고 바로 조정합니다.',
+  },
+  operator: {
+    title: '운영 요청',
+    subtitle: '자료를 던지면 승인 직전 카드까지 작성합니다.',
+  },
+  admin: {
+    title: '설정',
+    subtitle: '데모 도구·테넌트·채널·감사 로그를 확인합니다.',
+  },
+}
+
 type Props = {
   view: ConsoleView
   summary: string
@@ -18,6 +51,7 @@ type Props = {
 }
 
 export function Layout({ view, summary, onChangeView, children }: Props) {
+  const header = HEADER[view]
   return (
     <div className="layout">
       <aside>
@@ -51,11 +85,12 @@ export function Layout({ view, summary, onChangeView, children }: Props) {
         <header className="console-header">
           <div>
             <h1>
-              승인 인박스<span className="stamp">승인</span>
+              {header.title}
+              {header.stamp ? <span className="stamp">{header.stamp}</span> : null}
             </h1>
-            <p>밤사이 쌓인 처리안을 신호등으로 보고 도장만 찍으세요.</p>
+            <p>{header.subtitle}</p>
           </div>
-          <div className="summary">{summary}</div>
+          {header.showSummary ? <div className="summary">{summary}</div> : null}
         </header>
         {children}
       </div>
