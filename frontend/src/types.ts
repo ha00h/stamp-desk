@@ -12,6 +12,9 @@ export type InboxCard = {
   risk_reasons: string
   reply_draft: string
   actions: string
+  decision?: string | null
+  approver?: string | null
+  decided_at?: string | null
 }
 
 export type Metrics = {
@@ -50,8 +53,22 @@ export type OperatorProductRow = {
   id: string
   name: string
   price: number
-  stock: number
-  category: string
+  stock?: number
+  category?: string
+}
+
+export type OperatorChange = {
+  field: string
+  label: string
+  before: string | number | null
+  after: string | number | null
+}
+
+export type OperatorDiff = {
+  product: string
+  action: string
+  changes: OperatorChange[]
+  warning?: string
 }
 
 export type OperatorChatResult = {
@@ -73,7 +90,14 @@ export type OperatorChatResult = {
   products?: OperatorProductRow[]
   low_stock?: OperatorProductRow[]
   out_of_stock?: OperatorProductRow[]
-  trace?: { branch: string; intent: string; source: string }
+  diff?: OperatorDiff
+  think?: string[]
+  trace?: {
+    branch: string
+    intent: string
+    source: string
+    decision?: string
+  }
 }
 
 export type ConsoleView = 'inbox' | 'chat' | 'metrics' | 'products' | 'operator' | 'admin'

@@ -1,7 +1,20 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type CompositionEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { api, jsonBody, parseJsonList } from '../api'
 import { formatWon } from '../lib/labels'
-import type { InboxCard, OperatorChatResult, OperatorProductRow } from '../types'
+import type {
+  InboxCard,
+  OperatorChatResult,
+  OperatorDiff,
+  OperatorProductRow,
+} from '../types'
 
 type Bubble = {
   id: string
@@ -42,20 +55,21 @@ function ProductTable({
       </thead>
       <tbody>
         {products.map((p) => {
+          const stock = p.stock ?? 0
           const tone =
-            highlight === 'out' && p.stock === 0
+            highlight === 'out' && stock === 0
               ? 'out'
-              : highlight === 'low' && p.stock > 0 && p.stock <= 5
+              : highlight === 'low' && stock > 0 && stock <= 5
                 ? 'low'
-                : p.stock === 0
+                : stock === 0
                   ? 'out'
                   : ''
           return (
             <tr key={p.id} className={tone}>
               <td>{p.name}</td>
               <td>{formatWon(p.price)}</td>
-              <td>{p.stock}개</td>
-              <td>{p.category}</td>
+              <td>{stock}개</td>
+              <td>{p.category || '-'}</td>
             </tr>
           )
         })}
@@ -64,12 +78,76 @@ function ProductTable({
   )
 }
 
-function TraceLine({ trace }: { trace?: OperatorChatResult['trace'] }) {
-  if (!trace) return null
+function formatChangeValue(field: string, value: string | number | null) {
+  if (value === null || value === undefined) return '—'
+  if (field === 'price' && typeof value === 'number') return formatWon(value)
+  if (field === 'stock' && typeof value === 'number') return `${value}개`
+  if (field === 'delta' && typeof value === 'number')
+    return `${value > 0 ? '+' : ''}${value}`
+  return String(value)
+}
+
+function ChangeDiff({ diff }: { diff: OperatorDiff }) {
   return (
-    <div className="agent-trace">
-      분기 {trace.branch} · intent {trace.intent} · {trace.source}
+    <div className="agent-diff">
+      <div className="agent-diff-head">
+        <b>{diff.action}</b>
+        <span>{diff.product}</span>
+      </div>
+      {diff.warning ? <div className="agent-diff-warn">{diff.warning}</div> : null}
+      {diff.changes.length ? (
+        <table className="agent-product-table">
+          <thead>
+            <tr>
+              <th>항목</th>
+              <th>현재</th>
+              <th>변경</th>
+            </tr>
+          </thead>
+          <tbody>
+            {diff.changes.map((c) => (
+              <tr key={c.field}>
+                <td>{c.label}</td>
+                <td>{formatChangeValue(c.field, c.before)}</td>
+                <td>
+                  <b>{formatChangeValue(c.field, c.after)}</b>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <div className="agent-diff-warn">표시할 변경 항목이 없습니다.</div>
+      )}
     </div>
+  )
+}
+
+function ThinkBlock({
+  think,
+  trace,
+}: {
+  think?: string[]
+  trace?: OperatorChatResult['trace']
+}) {
+  if (!think?.length && !trace) return null
+  return (
+    <details className="agent-think" open>
+      <summary>
+        think
+        {trace ? (
+          <span className="agent-think-summary">
+            {trace.branch} · {trace.intent} · {trace.source}
+            {trace.decision ? ` → ${trace.decision}` : ''}
+          </span>
+        ) : null}
+      </summary>
+      <ol>
+        {(think || []).map((step, i) => (
+          <li key={i}>{step}</li>
+        ))}
+      </ol>
+    </details>
   )
 }
 
@@ -84,6 +162,8 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const composingRef = useRef(false)
+  const clearAfterComposeRef = useRef(false)
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -158,8 +238,20 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         ? '돈·재고가 움직이는 처리라 승인이 필요합니다. 처리안을 확인하고 도장을 찍어주세요.'
         : '정책 밖이거나 위험한 건이라 직접 확인이 필요합니다. 아래 가이드를 보고 처리 방향을 정해주세요.'
 
-    add(
-      <div>
+    let cardId = ''
+    const renderInboxCard = (state: 'pending' | 'approved' | 'rejected') => (
+      <div
+        className={`agent-approval-card${
+          state === 'approved' ? ' stamped' : state === 'rejected' ? ' rejected' : ''
+        }`}
+      >
+        <div
+          className={`stamp-mark ${
+            state === 'pending' ? 'pending' : state === 'approved' ? 'approved' : 'rejected'
+          }`}
+        >
+          {state === 'pending' ? '미승인' : state === 'approved' ? '승인' : '반려'}
+        </div>
         <b>{c.body}</b>
         <br />
         <br />
@@ -174,47 +266,55 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           <br />
           {guide}
         </span>
-        <div className="actions">
-          {risk === 'yellow' ? (
-            <>
-              <button
-                className="approve"
-                onClick={async () => {
-                  await onDecide(c.plan_id, 'approve')
-                  add('승인했습니다. 실행했어요.')
-                  showNext(risk)
-                }}
-              >
-                도장 찍기
-              </button>
-              <button
-                onClick={async () => {
-                  await onDecide(c.plan_id, 'edit')
-                  add('수정 요청으로 기록했습니다.')
-                  showNext(risk)
-                }}
-              >
-                수정
-              </button>
-              <button
-                className="reject"
-                onClick={async () => {
-                  await onDecide(c.plan_id, 'reject')
-                  add('반려했습니다. 담당자 확인으로 넘겼어요.')
-                  showNext(risk)
-                }}
-              >
-                반려
-              </button>
-            </>
-          ) : (
+        {state === 'pending' && risk === 'yellow' ? (
+          <div className="actions">
+            <button
+              className="approve"
+              onClick={async () => {
+                await onDecide(c.plan_id, 'approve')
+                replace(cardId, renderInboxCard('approved'))
+                add('도장을 찍었습니다. 실행했어요.')
+                showNext(risk)
+              }}
+            >
+              도장 찍기
+            </button>
+            <button
+              onClick={async () => {
+                await onDecide(c.plan_id, 'edit')
+                add('수정 요청으로 기록했습니다.')
+                showNext(risk)
+              }}
+            >
+              수정
+            </button>
+            <button
+              className="reject"
+              onClick={async () => {
+                await onDecide(c.plan_id, 'reject')
+                replace(cardId, renderInboxCard('rejected'))
+                add('반려했습니다. 담당자 확인으로 넘겼어요.')
+                showNext(risk)
+              }}
+            >
+              반려
+            </button>
+          </div>
+        ) : state === 'pending' ? (
+          <div className="actions">
             <button className="primary" style={{ flex: 1 }} onClick={() => showNext(risk)}>
               확인했어요, 다음
             </button>
-          )}
-        </div>
-      </div>,
+          </div>
+        ) : (
+          <div style={{ marginTop: 10, color: '#6f6a63', fontSize: 13 }}>
+            {state === 'approved' ? '도장이 찍힌 카드입니다.' : '반려된 카드입니다.'}
+          </div>
+        )}
+      </div>
     )
+
+    cardId = add(renderInboxCard('pending'))
   }
 
   async function attach(file: File | null) {
@@ -246,11 +346,21 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     }
   }
 
+  function clearComposer() {
+    setText('')
+    const el = taRef.current
+    if (el) {
+      el.value = ''
+      el.style.height = 'auto'
+    }
+  }
+
   async function send(raw?: string) {
     const value = (raw ?? text).trim()
     if (!value || busy) return
-    setText('')
-    if (taRef.current) taRef.current.style.height = 'auto'
+    // IME가 compositionend로 마지막 음절을 다시 넣을 수 있어 플래그로 한 번 더 비움
+    clearAfterComposeRef.current = composingRef.current
+    clearComposer()
     focusComposer()
     add(value, 'right')
 
@@ -280,7 +390,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           loadingId,
           <div>
             {r.message}
-            <TraceLine trace={r.trace} />
+            <ThinkBlock think={r.think} trace={r.trace} />
             {r.products?.length ? (
               <ProductTable
                 products={r.products}
@@ -298,7 +408,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           loadingId,
           <div>
             {r.message || '요청을 이해하지 못했습니다. 이어서 말씀해 주세요.'}
-            <TraceLine trace={r.trace} />
+            <ThinkBlock think={r.think} trace={r.trace} />
           </div>,
         )
         return
@@ -309,43 +419,26 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         setImageUrl('')
         const a = r.args
         const planId = r.plan_id
-        replace(
-          loadingId,
-          <div>
-            <b>승인 직전 페이지</b>
-            <TraceLine trace={r.trace} />
-            <br />
-            도구: {r.tool || r.intent}
-            <br />
-            상품: {a.name}
-            {a.price ? (
-              <>
-                <br />
-                가격: <b>{formatWon(a.price)}</b>
-              </>
-            ) : null}
-            {a.stock !== undefined && r.tool === 'register_product' ? (
-              <>
-                <br />
-                재고: <b>{a.stock}개</b>
-              </>
-            ) : null}
-            {a.delta !== undefined && r.tool === 'adjust_stock' ? (
-              <>
-                <br />
-                재고 변경:{' '}
-                <b>
-                  {a.delta > 0 ? '+' : ''}
-                  {a.delta}
-                </b>
-              </>
-            ) : null}
-            {a.description ? (
-              <>
-                <br />
-                설명: {a.description}
-              </>
-            ) : null}
+        const diff = r.diff
+        const think = r.think
+        const trace = r.trace
+
+        const renderApproval = (state: 'pending' | 'approved' | 'rejected') => (
+          <div
+            className={`agent-approval-card${
+              state === 'approved' ? ' stamped' : state === 'rejected' ? ' rejected' : ''
+            }`}
+          >
+            <div
+              className={`stamp-mark ${
+                state === 'pending' ? 'pending' : state === 'approved' ? 'approved' : 'rejected'
+              }`}
+            >
+              {state === 'pending' ? '미승인' : state === 'approved' ? '승인' : '반려'}
+            </div>
+            <b>승인 직전 — 요청 항목 변경</b>
+            <ThinkBlock think={think} trace={trace} />
+            {diff ? <ChangeDiff diff={diff} /> : null}
             {a.image_url ? (
               <>
                 <br />
@@ -357,32 +450,46 @@ export function AgentView({ onDecide, onRefresh }: Props) {
               </>
             ) : null}
             <br />
-            <span style={{ color: '#6f6a63', fontSize: 13 }}>
-              승인하면 한판 즐겨봐에 바로 반영됩니다.
-            </span>
-            <div className="actions">
-              <button
-                className="approve"
-                onClick={async () => {
-                  await onDecide(planId, 'approve')
-                  add('승인했습니다. 쇼핑몰에 반영했어요.')
-                  onRefresh()
-                }}
-              >
-                도장 찍기
-              </button>
-              <button
-                className="reject"
-                onClick={async () => {
-                  await onDecide(planId, 'reject')
-                  add('반려했습니다. 반영하지 않았어요.')
-                }}
-              >
-                반려
-              </button>
-            </div>
-          </div>,
+            {state === 'pending' ? (
+              <>
+                <span style={{ color: '#6f6a63', fontSize: 13 }}>
+                  위 변경만 승인하면 한판 즐겨봐에 반영됩니다.
+                </span>
+                <div className="actions">
+                  <button
+                    className="approve"
+                    onClick={async () => {
+                      await onDecide(planId, 'approve')
+                      replace(loadingId, renderApproval('approved'))
+                      add('도장을 찍었습니다. 쇼핑몰에 반영했어요.')
+                      onRefresh()
+                    }}
+                  >
+                    도장 찍기
+                  </button>
+                  <button
+                    className="reject"
+                    onClick={async () => {
+                      await onDecide(planId, 'reject')
+                      replace(loadingId, renderApproval('rejected'))
+                      add('반려했습니다. 반영하지 않았어요.')
+                    }}
+                  >
+                    반려
+                  </button>
+                </div>
+              </>
+            ) : (
+              <span style={{ color: '#6f6a63', fontSize: 13 }}>
+                {state === 'approved'
+                  ? '도장이 찍힌 카드입니다. 변경이 반영되었습니다.'
+                  : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
+              </span>
+            )}
+          </div>
         )
+
+        replace(loadingId, renderApproval('pending'))
         return
       }
 
@@ -400,10 +507,37 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   }
 
   function onTextarea(e: ChangeEvent<HTMLTextAreaElement>) {
+    if (clearAfterComposeRef.current && !composingRef.current) {
+      clearComposer()
+      clearAfterComposeRef.current = false
+      return
+    }
     setText(e.target.value)
     const el = e.target
     el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }
+
+  function onComposeStart() {
+    composingRef.current = true
+  }
+
+  function onComposeEnd(e: CompositionEvent<HTMLTextAreaElement>) {
+    composingRef.current = false
+    if (clearAfterComposeRef.current) {
+      clearAfterComposeRef.current = false
+      clearComposer()
+      return
+    }
+    setText(e.currentTarget.value)
+  }
+
+  function onComposerKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key !== 'Enter' || e.shiftKey) return
+    // 한글 조합 중 Enter는 음절 확정만 — 전송하면 다음 입력에 잔여 음절이 남음
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || composingRef.current) return
+    e.preventDefault()
+    void send()
   }
 
   const empty = log.length === 0
@@ -464,12 +598,9 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             placeholder="에이전트에게 말하기…"
             value={text}
             onChange={onTextarea}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault()
-                void send()
-              }
-            }}
+            onCompositionStart={onComposeStart}
+            onCompositionEnd={onComposeEnd}
+            onKeyDown={onComposerKeyDown}
           />
           <div className="agent-composer-bar">
             <input

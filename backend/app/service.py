@@ -107,9 +107,14 @@ def decide(db, plan_id, approver, decision, idempotency_key, edit_note=None):
     return db.one("SELECT * FROM approval WHERE id=?", (aid,))
 
 def inbox(db, risk=None):
-    sql = """SELECT i.*, p.id plan_id, p.risk_level, p.risk_reasons, p.reply_draft, p.actions
-             FROM inquiry i JOIN plan p ON p.inquiry_id=i.id
-             WHERE p.version=(SELECT MAX(version) FROM plan WHERE inquiry_id=i.id)"""
+    sql = """SELECT i.*, p.id plan_id, p.risk_level, p.risk_reasons, p.reply_draft, p.actions,
+                    a.decision AS decision, a.approver AS approver, a.decided_at AS decided_at
+             FROM inquiry i
+             JOIN plan p ON p.inquiry_id=i.id
+             LEFT JOIN approval a ON a.plan_id=p.id
+             WHERE p.version=(SELECT MAX(version) FROM plan WHERE inquiry_id=i.id)
+               AND (a.id IS NULL OR a.id=(
+                    SELECT id FROM approval WHERE plan_id=p.id ORDER BY decided_at DESC LIMIT 1))"""
     params = ()
     if risk:
         sql += " AND p.risk_level=?"; params = (risk,)

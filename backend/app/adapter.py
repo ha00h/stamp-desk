@@ -18,12 +18,19 @@ def _call(method, path, body=None):
     except Exception as e:
         raise AdapterError(f"adapter unreachable: {e}")
 
+def list_products():
+    """Live shop catalog via GET /adapter/products."""
+    rows = _call("GET", "/adapter/products")
+    if not isinstance(rows, list):
+        raise AdapterError("adapter products: expected list")
+    return rows
+
 def _resolve_product_id(args):
     pid = args.get("product_id") or args.get("pid") or args.get("id")
     if pid: return pid
     name = args.get("product_name") or args.get("name")
     if name:
-        for p in _call("GET", "/adapter/products"):
+        for p in list_products():
             if p["name"] == name: return p["id"]
         raise AdapterError(f"product not found: {name}")
     raise AdapterError("product_id or product_name required")
