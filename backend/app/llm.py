@@ -10,8 +10,12 @@ import json, os, urllib.request
 BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8011/v1")
 MODEL = os.environ.get("LLM_MODEL", "qwen3.5-9b")
 
-def chat_json(system, user, schema, timeout=30):
-    """Returns parsed dict, or None if LLM unavailable / output invalid."""
+# Kapitsa 9B structured output can exceed 30s on cold start; keep a hard ceiling.
+DEFAULT_LLM_TIMEOUT = int(os.environ.get("LLM_TIMEOUT", "45"))
+
+def chat_json(system, user, schema, timeout=None):
+    """Returns parsed dict, or None if LLM unavailable / output invalid / timed out."""
+    timeout = DEFAULT_LLM_TIMEOUT if timeout is None else timeout
     payload = {
         "model": MODEL,
         "messages": [{"role": "system", "content": system},

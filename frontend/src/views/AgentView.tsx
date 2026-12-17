@@ -327,20 +327,33 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         fr.onload = () => resolve(String(fr.result))
         fr.readAsDataURL(file)
       })
-      const res = await fetch('https://shop.hyeheaglab.com/adapter/images', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data, ext: file.name.split('.').pop() }),
-      })
-      const j = (await res.json()) as { url: string }
-      setImageUrl(j.url)
+      const ctrl = new AbortController()
+      const timer = window.setTimeout(() => ctrl.abort(), 30_000)
+      try {
+        const res = await fetch('https://shop.hyeheaglab.com/adapter/images', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data, ext: file.name.split('.').pop() }),
+          signal: ctrl.signal,
+        })
+        if (!res.ok) throw new Error('사진 업로드에 실패했습니다.')
+        const j = (await res.json()) as { url: string }
+        setImageUrl(j.url)
+        add(
+          <div>
+            사진을 붙였습니다.
+            <br />
+            <img src={j.url} alt="" style={{ width: 220, borderRadius: 12, marginTop: 6 }} />
+          </div>,
+          'right',
+        )
+      } finally {
+        window.clearTimeout(timer)
+      }
+    } catch (err) {
       add(
-        <div>
-          사진을 붙였습니다.
-          <br />
-          <img src={j.url} alt="" style={{ width: 220, borderRadius: 12, marginTop: 6 }} />
-        </div>,
-        'right',
+        err instanceof Error ? err.message : '사진 업로드에 실패했습니다.',
+        'left',
       )
     } finally {
       setBusy(false)
