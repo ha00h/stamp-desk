@@ -219,3 +219,21 @@ def inventory():
     return {"products": rows,
             "low_stock": [r for r in rows if r["stock"] <= 5],
             "out_of_stock": [r for r in rows if r["stock"] == 0]}
+
+class OperatorIn(BaseModel):
+    name: str; price: int; stock: int = 0; category: str = "가족"
+    description: str = ""; channel: str = "한판 즐겨봐"
+
+@app.post("/operator/requests")
+def operator_request(body: OperatorIn):
+    """운영자 자료 입력 -> 승인 직전 처리안 생성 (실행은 승인 후 어댑터 호출)"""
+    iid = uid()
+    text = f"[{body.channel} 상품 등록 요청] {body.name} {body.price:,}원 재고 {body.stock}"
+    db.execute("INSERT INTO inquiry VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+               (iid, TENANT, "operator", "operator", text, "product", None,
+                "received", None, now(), now()))
+    doc = db.one("SELECT id FROM document LIMIT 1")
+    actions = [{"tool": "register_product", "args": body.dict()}]
+    plan = service.create_plan(db, iid, f"{body.name} 상품을 {body.channel}에 등록합니다.",
+                               actions, [doc["id"]] if doc else [], model="operator")
+    return {"inquiry_id": iid, "plan": plan, "preview": body.dict()}

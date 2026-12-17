@@ -71,6 +71,7 @@
     <button onclick="showView('chat',this)"><span class="ico">✦</span>에이전트</button>
     <button onclick="showView('metrics',this)"><span class="ico">◔</span>지표</button>
     <button onclick="showView('products',this)"><span class="ico">▦</span>상품</button>
+    <button onclick="showView('operator',this)"><span class="ico">✎</span>운영 요청</button>
     <button onclick="window.open('/shop','_blank')"><span class="ico">⌂</span>쇼핑몰</button>
     <div style="flex:1"></div>
     <button onclick="showView('admin',this)"><span class="ico">⚙</span>설정</button>
@@ -101,6 +102,20 @@
   </div>
 </div>
 </div>
+
+<div id="view-operator" class="view">
+<div class="panel" style="max-width:760px;margin:0 auto">
+<h3>운영자 요청 — 자료를 던지면 승인 직전까지 작성합니다</h3>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+<label>상품명<input id="opName" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+<label>가격(원)<input id="opPrice" type="number" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+<label>재고<input id="opStock" type="number" value="10" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+<label>카테고리<input id="opCategory" value="가족" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+</div>
+<label style="display:block;margin-top:10px">설명<textarea id="opDesc" rows="3" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></textarea></label>
+<button class="primary" style="margin-top:12px" onclick="operatorSubmit()">등록해줘</button>
+<div id="opPreview" style="margin-top:16px"></div>
+</div></div>
 <div id="view-metrics" class="view"><div class="panel" id="metricsPanel">불러오는 중…</div></div>
 <div id="view-products" class="view"><div class="panel" id="productsPanel">불러오는 중…</div></div>
 <div id="view-admin" class="view">
@@ -119,6 +134,30 @@ const $=id=>document.getElementById(id);
 const RISK={green:'자동 처리',yellow:'승인 대기',red:'담당자 확인'};
 const CAT={delivery:'배송',exchange:'교환',refund:'환불',product:'상품',other:'기타'};
 async function api(path,opts){const r=await fetch(path,opts);return r.json()}
+
+async function operatorSubmit(){
+  const body={name:$('opName').value,price:+$('opPrice').value,stock:+$('opStock').value,
+    category:$('opCategory').value,description:$('opDesc').value};
+  const r=await api('/operator/requests',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const p=r.preview;
+  $('opPreview').innerHTML=`<div style="border:2px solid var(--line);border-radius:14px;padding:16px">
+    <b>승인 직전 페이지</b> <span style="color:#b7791f">● 승인 대기</span>
+    <table style="width:100%;margin-top:10px;border-collapse:collapse">
+    <tr><td>채널</td><td>${p.channel}</td></tr>
+    <tr><td>상품명</td><td>${p.name}</td></tr>
+    <tr><td>가격</td><td><b>${p.price.toLocaleString()}원</b></td></tr>
+    <tr><td>재고</td><td><b>${p.stock}개</b></td></tr>
+    <tr><td>카테고리</td><td>${p.category}</td></tr>
+    <tr><td>설명</td><td>${p.description||'-'}</td></tr></table>
+    <div style="display:flex;gap:8px;margin-top:12px">
+    <button class="primary" onclick="operatorApprove('${r.plan.id}')">승인하고 등록</button>
+    <button onclick="operatorReject('${r.plan.id}')">반려</button></div>
+    <div id="opResult" style="margin-top:10px"></div></div>`;
+}
+async function operatorApprove(planId){await decide(planId,'approve');
+  $('opResult').textContent='승인 완료. 한판 즐겨봐 쇼핑몰에 반영됐습니다.';}
+async function operatorReject(planId){await decide(planId,'reject');
+  $('opResult').textContent='반려했습니다. 쇼핑몰에 반영되지 않았습니다.';}
 async function burst(n){await api('/simulator/burst',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:n})});await runPipeline()}
 async function demoPrepare(){await api('/demo/prepare',{method:'POST'});load('yellow')}
 async function runPipeline(){await api('/pipeline/run?limit=200',{method:'POST'});load('yellow')}
