@@ -96,6 +96,7 @@
   <div style="display:flex;gap:8px;padding:14px 0 20px;flex-wrap:wrap">
     <button class="primary" onclick="chatFetch('yellow')">승인 대기 가져오기</button>
     <button onclick="chatFetch('red')">담당자 확인 가져오기</button>
+    <label style="border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer;background:var(--card);font-size:14px">사진<input id="chatImage" type="file" accept="image/*" style="display:none" onchange="chatAttach(this)"></label>
     <input id="chatInput" placeholder="에이전트에게 말하기" style="flex:1;min-width:180px;border:1px solid var(--line);border-radius:999px;padding:10px 16px;font-size:14px;background:var(--card)"
       onkeydown="if(event.key==='Enter')chatSend()">
     <button onclick="chatSend()">보내기</button>
@@ -290,20 +291,29 @@ function chatNext(risk){
   }
   box.appendChild(row);
 }
+async function chatAttach(input){
+  const f=input.files[0]; if(!f)return;
+  const data=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f)});
+  const res=await fetch('https://shop.hyeheaglab.com/adapter/images',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({data,ext:f.name.split('.').pop()})});
+  const j=await res.json(); window._chatImageUrl=j.url;
+  chatAdd(`사진을 붙였습니다.<br><img src="${j.url}" style="width:220px;border-radius:12px;margin-top:6px">`,'right');
+}
 async function chatSend(){
   const input=$('chatInput'); const text=input.value.trim(); if(!text)return;
   input.value=''; chatAdd(text,'right');
   if(text.includes('승인 대기')) return chatFetch('yellow',false);
   if(text.includes('담당자 확인')) return chatFetch('red',false);
   chatAdd('처리안을 만드는 중입니다…');
-  const r=await api('/operator/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+  const r=await api('/operator/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,image_url:window._chatImageUrl||''})});
   if(!r.ok){chatAdd(r.message);return}
   const a=r.args;
   const box=chatAdd(`<b>승인 직전 페이지</b><br>도구: ${r.tool}<br>상품: ${a.name}`+
     (a.price?`<br>가격: <b>${a.price.toLocaleString()}원</b>`:'')+
     (a.stock!==undefined&&r.tool==='register_product'?`<br>재고: <b>${a.stock}개</b>`:'')+
     (a.delta!==undefined&&r.tool==='adjust_stock'?`<br>재고 변경: <b>${a.delta>0?'+':''}${a.delta}</b>`:'')+
-    (a.description?`<br>설명: ${a.description}`:'')+
+    (a.description?`<br>설명: ${a.description}`:'')+(a.image_url?`<br><img src="${a.image_url}" style="width:100%;border-radius:12px;margin-top:8px">`:'')+
     `<br><span style="color:#6f6a63;font-size:13px">승인하면 한판 즐겨봐에 바로 반영됩니다.</span>`);
   const row=document.createElement('div');
   row.style.cssText='display:flex;gap:7px;margin-top:12px';

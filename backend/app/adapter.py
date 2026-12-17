@@ -39,14 +39,14 @@ def execute_tool(tool, args):
         body = {"name": args["name"], "price": int(args["price"]),
                 "stock": int(args.get("stock", 0)),
                 "category": args.get("category", "가족"),
-                "description": args.get("description", "")}
+                "description": args.get("description", ""), "image_url": args.get("image_url", "")}
         return _call("POST", "/adapter/products", body)
     if tool == "hide_product":
         pid = _resolve_product_id(args)
         return _call("POST", f"/adapter/products/{pid}/hide", {})
     if tool == "update_product":
         pid = _resolve_product_id(args)
-        body = {k: args[k] for k in ("name","price","stock","category","description") if k in args}
+        body = {k: args[k] for k in ("name","price","stock","category","description","image_url") if k in args}
         return _call("PATCH", f"/adapter/products/{pid}", body)
     if tool == "check_stock":
         pid = _resolve_product_id(args)

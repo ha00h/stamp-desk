@@ -239,7 +239,7 @@ def operator_request(body: OperatorIn):
     return {"inquiry_id": iid, "plan": plan, "preview": body.dict()}
 
 class OperatorChatIn(BaseModel):
-    text: str
+    text: str; image_url: str = ""
 
 @app.post("/operator/chat")
 def operator_chat(body: OperatorChatIn):
@@ -261,11 +261,12 @@ def operator_chat(body: OperatorChatIn):
     tool = out["tool"]
     args = {"name": out["name"], "product_name": out["name"]}
     if tool == "register_product":
-        args.update(price=out["price"], stock=out["stock"] or 10,
+        args.update(price=out["price"], stock=out["stock"] or 10, image_url=body.image_url,
                     category=out["category"] or "가족", description=out["description"])
     elif tool == "update_product":
         if out["price"]: args["price"] = out["price"]
         if out["description"]: args["description"] = out["description"]
+        if body.image_url: args["image_url"] = body.image_url
     elif tool == "adjust_stock":
         args["delta"] = out["delta"]
     iid = uid()
