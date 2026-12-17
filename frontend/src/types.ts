@@ -1,0 +1,65 @@
+export type RiskLevel = 'green' | 'yellow' | 'red'
+
+export type InboxCard = {
+  id: string
+  channel: string
+  customer_ref: string
+  body: string
+  category: string | null
+  status: string
+  plan_id: string
+  risk_level: RiskLevel
+  risk_reasons: string
+  reply_draft: string
+  actions: string
+}
+
+export type Metrics = {
+  total_inquiries: number
+  by_risk: Record<string, number>
+  decisions: Record<string, number>
+  auto_rate: number
+  approval_rate: number
+  edit_rate: number
+  escalation_rate: number
+  guardrail_block_rate: number
+  avg_latency_ms: number
+  by_model: Record<string, number>
+  by_category: Record<string, number>
+}
+
+export type Product = {
+  id: string
+  name: string
+  price: number
+  stock: number
+  players_min: number
+  players_max: number
+  play_time: number
+  weight: number
+  category: string
+}
+
+export type Inventory = {
+  products: Product[]
+  low_stock: Product[]
+  out_of_stock: Product[]
+}
+
+export type OperatorChatResult = {
+  ok: boolean
+  message?: string
+  tool?: string
+  args?: {
+    name: string
+    price?: number
+    stock?: number
+    delta?: number
+    description?: string
+    image_url?: string
+  }
+  plan_id?: string
+  risk_level?: RiskLevel
+}
+
+export type ConsoleView = 'inbox' | 'chat' | 'metrics' | 'products' | 'operator' | 'admin'

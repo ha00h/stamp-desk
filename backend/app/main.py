@@ -1,6 +1,7 @@
 """FastAPI entrypoint. Run: uvicorn app.main:app --reload (from backend/)"""
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from pydantic import BaseModel
 from .db import DB, uid, now
@@ -9,6 +10,10 @@ from . import service, simulator, pipeline
 
 db = DB("stamp_desk.db"); seed(db)
 app = FastAPI(title="Stamp Desk")
+
+FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+FRONTEND_INDEX = FRONTEND_DIST / "index.html"
+
 
 class InquiryIn(BaseModel):
     channel: str = "simulator"; customer_ref: str = "customer-x"; body: str
@@ -73,10 +78,6 @@ def run_pipeline(limit: int = 100):
     return {"processed": len(plans),
             "by_risk": {r: sum(1 for p in plans if p["risk_level"] == r) for r in ("green", "yellow", "red")}}
 
-@app.get("/")
-def index():
-    return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "index.html")
-
 @app.get("/metrics/summary")
 def summary():
     return {"summary": service.daily_summary(db), "metrics": service.metrics(db)}
@@ -114,10 +115,6 @@ def admin_documents():
 def admin_policy():
     return service.policy(db)
 
-@app.get("/chat")
-def chat_page():
-    return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "chat.html")
-
 @app.get("/inquiries/{inquiry_id}/reply")
 def inquiry_reply(inquiry_id: str):
     inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
@@ -126,10 +123,6 @@ def inquiry_reply(inquiry_id: str):
     return {"status": inquiry["status"],
             "risk_level": plan["risk_level"] if plan else None,
             "reply": plan["reply_draft"] if plan else None}
-
-@app.get("/shop")
-def shop_page():
-    return FileResponse(Path(__file__).resolve().parents[2] / "frontend" / "shop.html")
 
 @app.get("/products")
 def products(players: int = None, max_time: int = None, max_weight: float = None, category: str = None):
@@ -279,3 +272,29 @@ def operator_chat(body: OperatorChatIn):
                                [doc["id"]] if doc else [], model="operator-chat")
     return {"ok": True, "tool": tool, "args": args, "plan_id": plan["id"],
             "risk_level": plan["risk_level"]}
+
+
+def _spa_index():
+    if not FRONTEND_INDEX.exists():
+        raise HTTPException(
+            503,
+            "frontend/dist 없음. frontend에서 npm run build 후 다시 실행하세요.",
+        )
+    return FileResponse(FRONTEND_INDEX)
+
+
+if FRONTEND_DIST.exists():
+    assets = FRONTEND_DIST / "assets"
+    if assets.exists():
+        app.mount("/assets", StaticFiles(directory=assets), name="assets")
+
+
+@app.get("/")
+def index():
+    return _spa_index()
+
+
+@app.get("/shop")
+@app.get("/chat")
+def spa_routes():
+    return _spa_index()

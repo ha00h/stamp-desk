@@ -6,10 +6,10 @@
 
 ## 기술 스택 (제안)
 - 백엔드: Python FastAPI + WebSocket (최종 프로젝트 경험 재사용)
-- 프론트엔드: React (Vite) + TypeScript
+- 프론트엔드: React (Vite) + TypeScript (WebSocket 제외 — 폴링/수동 새로고침으로 충분)
 - DB: SQLite 시작, 구조는 MySQL/PostgreSQL 이전 가능하게 repository 분리
-- LLM: 로컬 Qwen3.5-4B (Kapitsa/Ollama) + 외부 API 스위치. 분류·처리안·가드레일은 스키마 강제 JSON 출력
-- RAG: 상품·정책 문서 임베딩, 근거 문서 ID와 함께 제시
+- LLM: 로컬 Qwen3.5-4B (Kapitsa/Ollama) + 외부 API 스위치. 분류·처리안·운영 도구 추출은 structured output(스키마 강제 JSON)
+- RAG: 1단계는 키워드 검색 + 근거 문서 ID. 문서가 늘면 임베딩 RAG로 교체(인터페이스는 `pipeline.rag` 유지)
 - 큐: 인메모리 큐 + 워커 구조부터, 대용량 설계는 문서로 설명 (Redis 큐 확장 지점 명시)
 
 ## 단계

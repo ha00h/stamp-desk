@@ -45,7 +45,7 @@ Stamp Desk는 자동화와 사람 개입의 경계를 설계한 구조입니다.
 ```
 
 - 분류: delivery / exchange / refund / product / other. 복합 문의는 주 분류 + 보조 분류.
-- LLM: 로컬 Qwen3.5-4B (Kapitsa/Ollama), 스키마 강제 JSON 출력. 서버가 없으면 규칙 폴백.
+- LLM: 로컬 Qwen3.5-4B (Kapitsa/Ollama), **structured output**(`response_format.json_schema`)으로 분류·처리안·운영 도구를 스키마 JSON에 고정. 서버가 없으면 규칙 폴백.
 - 처리안: 답변 초안 + 실행 계획(허용 도구 11개(읽기 전용 3개: 배송 조회·재고 확인·상품 추천 / 승인 필요 8개: 쿠폰 발급·교환 생성·환불 생성·주소 변경·재고 조정·상품 등록·상품 수정·비공개 전환) 안에서만) + 근거 문서 ID.
 - 가드레일: 빨강부터 검사. 위험 키워드, 금액 임계값, 교환 기간, 근거 유무.
 - 승인 상태 머신: 대기 → 승인/반려/수정 → 실행 → 완료/실패. 멱등 승인.
@@ -59,11 +59,27 @@ Stamp Desk는 자동화와 사람 개입의 경계를 설계한 구조입니다.
 ## 실행
 
 ```bash
-cd backend
+# 1) 프론트 빌드
+cd frontend
+npm install
+npm run build
+
+# 2) 백엔드 (+ 로컬 LLM)
+cd ../backend
 pip install -r requirements.txt
 kapitsa serve --private --port 8011 --model 4b:4bit
 LLM_BASE_URL=http://127.0.0.1:8011/v1 LLM_MODEL=qwen3.5-4b uvicorn app.main:app --port 8010
 # 브라우저에서 http://localhost:8010
+```
+
+프론트만 핫리로드할 때:
+
+```bash
+# 터미널 A — API
+cd backend && uvicorn app.main:app --port 8010
+# 터미널 B — Vite (API는 /inbox 등을 8010으로 프록시)
+cd frontend && npm run dev
+# http://localhost:5173
 ```
 
 테스트: `python3 -m unittest discover -s backend/tests`
@@ -82,9 +98,11 @@ LLM_BASE_URL=http://127.0.0.1:8011/v1 LLM_MODEL=qwen3.5-4b uvicorn app.main:app 
   - 고객 문의: 분류 → RAG → 처리안 → 가드레일 → 승인 인박스
   - 쇼핑몰 관리: 자연어 요청 → 승인 직전 카드 → 승인 후 어댑터 API 실행
   - 이미지 업로드: 승인 카드·실제 상품 카드 표시
+  - 프론트: React + Vite + TypeScript (운영 콘솔·쇼핑몰·상담)
+  - LLM structured output: 스키마 강제 JSON
   - 공개 더미 데모: GitHub Pages
 - 남은 것
   - 데모 영상
   - 외부 API 경로 비교
-  - RAG 임베딩 교체 검토
+  - RAG 임베딩 교체 검토 (지금은 키워드 RAG로 충분)
   - 공개 데모에 운영자 자연어 장면 반영 여부 결정

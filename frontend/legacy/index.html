@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stamp Desk — 승인 인박스</title>
+<style>
+  :root{--ink:#191817;--muted:#6f6a63;--bg:#f4f1ea;--card:#fffdf8;--line:#e5ded0;
+        --green:#1f8a4c;--yellow:#d9930d;--red:#c93a3a;--accent:#191817}
+  *{box-sizing:border-box}
+  html{scrollbar-gutter:stable}
+  body{font-family:-apple-system,"Apple SD Gothic Neo",system-ui,sans-serif;margin:0;background:var(--bg);color:var(--ink)}
+  header{background:transparent;color:var(--ink);padding:24px 28px 6px;display:flex;justify-content:space-between;align-items:flex-end}
+  header h1{font-size:24px;margin:0;letter-spacing:-.5px}
+  header h1 .stamp{display:inline-block;border:2px solid #e8b34b;color:#e8b34b;border-radius:6px;
+    padding:0 8px;margin-left:8px;transform:rotate(-3deg);font-size:15px;vertical-align:middle}
+  header p{margin:4px 0 0;opacity:.75;font-size:14px}
+  .summary{font-size:13px;opacity:.85;text-align:right;max-width:420px}
+  .bar{padding:14px 28px;display:flex;justify-content:flex-start;align-items:center}
+  button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:8px 16px;cursor:pointer;font-size:14px}
+  button:hover{border-color:var(--ink)}
+  button.primary{background:var(--ink);color:#f7f2e7;border-color:var(--ink);font-weight:600}
+  .filters{margin-left:auto;display:flex;gap:6px}
+  .filters button.on{background:var(--ink);color:#fff}
+  main{padding:0 28px 28px}
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;align-items:start}
+  .col{background:rgba(25,24,23,.03);border:1px solid var(--line);border-radius:18px;padding:14px;min-height:200px}
+  .col h3{margin:2px 4px 12px;font-size:15px}
+  .col .stack{display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px 18px 18px 22px;position:relative;box-shadow:0 1px 3px rgba(25,24,23,.04)}
+  .card::before{content:"";position:absolute;left:0;top:14px;bottom:14px;width:5px;border-radius:3px;background:#ccc}
+  .card.green::before{background:var(--green)} .card.yellow::before{background:var(--yellow)} .card.red::before{background:var(--red)}
+  .meta{font-size:12px;color:var(--muted);display:flex;gap:6px;align-items:center}
+  .badge{border-radius:999px;padding:2px 9px;font-weight:700;color:#fff;font-size:11px}
+  .badge.green{background:var(--green)} .badge.yellow{background:var(--yellow)} .badge.red{background:var(--red)}
+  .body{font-weight:700;font-size:16px;margin:10px 0 8px;line-height:1.4}
+  .reply{background:#f4f1ea;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.55;white-space:pre-line}
+  .reasons{font-size:12.5px;color:var(--muted);margin:10px 0 0;line-height:1.6}
+  .actions{display:flex;gap:7px;margin-top:14px}
+  .approve{flex:1;background:var(--green);color:#fff;border-color:var(--green);font-weight:700;padding:11px}
+  .reject{color:var(--red);border-color:#eec9c9}
+  .sms{background:var(--ink);color:#f7f2e7;border-radius:18px;padding:18px;position:sticky;top:18px}
+  .sms h2{font-size:15px;margin:0 0 4px}.sms p{font-size:12.5px;opacity:.7;margin:0 0 14px}
+  .bubble{background:#2a2825;border-radius:14px 14px 14px 4px;padding:11px 13px;font-size:13px;line-height:1.55;margin-bottom:9px}
+  .empty{color:var(--muted);padding:40px;text-align:center;grid-column:1/-1}
+  @media(max-width:860px){main{grid-template-columns:1fr}.sms{position:static}}
+  .layout{display:flex;min-height:100vh}
+  aside{width:76px;background:#191817;color:#f7f2e7;padding:22px 16px;position:sticky;top:0;height:100vh;box-sizing:border-box}
+  aside h1{font-size:13px;margin:0 0 4px;text-align:center}
+  aside .sub{display:none}
+  aside nav{display:flex;flex-direction:column;gap:6px;height:calc(100vh - 90px)}
+  aside nav button{background:transparent;color:#f7f2e7;border:0;text-align:center;padding:10px 4px;border-radius:12px;font-size:11px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:4px}
+  aside nav .ico{font-size:20px;line-height:1}
+  aside nav button.active{background:rgba(247,242,231,.14);font-weight:700}
+  aside nav button:hover{background:rgba(247,242,231,.08)}
+  .content{flex:1;min-width:0}
+  header{position:static}
+  .view{display:none}.view.active{display:block}
+  .panel{margin:0 28px 18px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px}
+  .panel h3{margin:0 0 12px}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  td,th{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left}
+</style>
+</head>
+<body>
+<div class="layout">
+<aside>
+  <h1>Stamp Desk</h1>
+  <div class="sub">AI가 일하고, 사람은 도장만 찍습니다.</div>
+  <nav>
+    <button class="active" onclick="showView('inbox',this)"><span class="ico">✓</span>인박스</button>
+    <button onclick="showView('chat',this)"><span class="ico">✦</span>에이전트</button>
+    <button onclick="showView('metrics',this)"><span class="ico">◔</span>지표</button>
+    <button onclick="showView('products',this)"><span class="ico">▦</span>상품</button>
+    <button onclick="showView('operator',this)"><span class="ico">✎</span>운영 요청</button>
+    <button onclick="window.open('/shop','_blank')"><span class="ico">⌂</span>쇼핑몰</button>
+    <div style="flex:1"></div>
+    <button onclick="showView('admin',this)"><span class="ico">⚙</span>설정</button>
+  </nav>
+</aside>
+<div class="content">
+<header>
+  <div><h1>승인 인박스<span class="stamp">승인</span></h1>
+  <p>밤사이 쌓인 처리안을 신호등으로 보고 도장만 찍으세요.</p></div>
+  <div class="summary" id="summary"></div>
+</header>
+<div id="view-inbox" class="view active">
+
+<main>
+  <section class="cards" id="cards"><div class="empty">밤사이 문의를 받아보세요.</div></section>
+  </main>
+
+</div>
+<div id="view-chat" class="view">
+<div style="max-width:760px;margin:0 auto;padding:0 20px;display:flex;flex-direction:column;height:calc(100vh - 120px)">
+  <div id="chatLog" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:20px 4px 8px"></div>
+  <div style="display:flex;gap:8px;padding:14px 0 20px;flex-wrap:wrap">
+    <button class="primary" onclick="chatFetch('yellow')">승인 대기 가져오기</button>
+    <button onclick="chatFetch('red')">담당자 확인 가져오기</button>
+    <label style="border:1px solid var(--line);border-radius:999px;padding:10px 14px;cursor:pointer;background:var(--card);font-size:14px">사진<input id="chatImage" type="file" accept="image/*" style="display:none" onchange="chatAttach(this)"></label>
+    <input id="chatInput" placeholder="에이전트에게 말하기" style="flex:1;min-width:180px;border:1px solid var(--line);border-radius:999px;padding:10px 16px;font-size:14px;background:var(--card)"
+      onkeydown="if(event.key==='Enter')chatSend()">
+    <button onclick="chatSend()">보내기</button>
+  </div>
+</div>
+</div>
+
+<div id="view-operator" class="view">
+<div class="panel" style="max-width:760px;margin:0 auto">
+<h3>운영자 요청 — 자료를 던지면 승인 직전까지 작성합니다</h3>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+<label>상품명<input id="opName" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+<label>가격(원)<input id="opPrice" type="number" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+<label>재고<input id="opStock" type="number" value="10" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+<label>카테고리<input id="opCategory" value="가족" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></label>
+</div>
+<label style="display:block;margin-top:10px">설명<textarea id="opDesc" rows="3" style="width:100%;padding:10px;border:1px solid var(--line);border-radius:10px"></textarea></label>
+<button class="primary" style="margin-top:12px" onclick="operatorSubmit()">등록해줘</button>
+<div id="opPreview" style="margin-top:16px"></div>
+</div></div>
+<div id="view-metrics" class="view"><div class="panel" id="metricsPanel">불러오는 중…</div></div>
+<div id="view-products" class="view"><div class="panel" id="productsPanel">불러오는 중…</div></div>
+<div id="view-admin" class="view">
+<div class="panel"><h3>데모 도구</h3>
+<div style="display:flex;gap:8px;flex-wrap:wrap">
+  <button class="primary" onclick="burst(12)">밤사이 문의 받기 (12건)</button>
+  <button onclick="burst(100)">폭주 모드 (100건)</button>
+  <button onclick="runPipeline()">AI 처리안 만들기</button>
+  <button onclick="demoPrepare()">데모 준비 (초기화+카드 생성)</button>
+</div></div>
+<div class="panel" id="adminPanel">불러오는 중…</div></div>
+</div>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const RISK={green:'자동 처리',yellow:'승인 대기',red:'담당자 확인'};
+const CAT={delivery:'배송',exchange:'교환',refund:'환불',product:'상품',other:'기타'};
+async function api(path,opts){const r=await fetch(path,opts);return r.json()}
+
+async function operatorSubmit(){
+  const body={name:$('opName').value,price:+$('opPrice').value,stock:+$('opStock').value,
+    category:$('opCategory').value,description:$('opDesc').value};
+  const r=await api('/operator/requests',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const p=r.preview;
+  $('opPreview').innerHTML=`<div style="border:2px solid var(--line);border-radius:14px;padding:16px">
+    <b>승인 직전 페이지</b> <span style="color:#b7791f">● 승인 대기</span>
+    <table style="width:100%;margin-top:10px;border-collapse:collapse">
+    <tr><td>채널</td><td>${p.channel}</td></tr>
+    <tr><td>상품명</td><td>${p.name}</td></tr>
+    <tr><td>가격</td><td><b>${p.price.toLocaleString()}원</b></td></tr>
+    <tr><td>재고</td><td><b>${p.stock}개</b></td></tr>
+    <tr><td>카테고리</td><td>${p.category}</td></tr>
+    <tr><td>설명</td><td>${p.description||'-'}</td></tr></table>
+    <div style="display:flex;gap:8px;margin-top:12px">
+    <button class="primary" onclick="operatorApprove('${r.plan.id}')">승인하고 등록</button>
+    <button onclick="operatorReject('${r.plan.id}')">반려</button></div>
+    <div id="opResult" style="margin-top:10px"></div></div>`;
+}
+async function operatorApprove(planId){await decide(planId,'approve');
+  $('opResult').textContent='승인 완료. 한판 즐겨봐 쇼핑몰에 반영됐습니다.';}
+async function operatorReject(planId){await decide(planId,'reject');
+  $('opResult').textContent='반려했습니다. 쇼핑몰에 반영되지 않았습니다.';}
+async function burst(n){await api('/simulator/burst',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({count:n})});await runPipeline()}
+async function demoPrepare(){await api('/demo/prepare',{method:'POST'});load('yellow')}
+async function runPipeline(){await api('/pipeline/run?limit=200',{method:'POST'});load('yellow')}
+async function decide(planId,decision){
+  await api(`/plans/${planId}/${decision}`,{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({approver:'상담원',idempotency_key:planId+'-'+decision+'-'+Date.now(),
+      edit_note:decision==='edit'?'상담원 수정':null})});
+  load('yellow');
+}
+async function load(risk){
+  const cards=await api('/inbox'+(risk?('?risk='+risk):''));
+  const s=await api('/metrics/summary');
+  $('summary').textContent=s.summary;
+  const cardHtml=c=>{
+    const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
+    const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ')||'없음';
+    const buttons=c.risk_level==='yellow'&&c.status==='awaiting_approval'
+      ?`<div class="actions"><button class="approve" onclick="decide('${c.plan_id}','approve')">도장 찍기</button>
+         <button onclick="decide('${c.plan_id}','edit')">수정</button>
+         <button class="reject" onclick="decide('${c.plan_id}','reject')">반려</button></div>`:'';
+    return `<article class="card ${c.risk_level}">
+      <div class="meta"><span class="badge ${c.risk_level}">${RISK[c.risk_level]}</span>
+      <span>${c.channel}</span><span>·</span><span>${CAT[c.category]||c.category||''}</span></div>
+      <div class="body">${c.body}</div>
+      <div class="reply">${c.reply_draft||''}</div>
+      <div class="reasons">${reasons}<br>실행 계획: ${actions}<br>채널: ${c.channel} · 고객: ${c.customer_ref}</div>${buttons}</article>`;
+  };
+  const cols=[
+    ['승인 대기',cards.filter(c=>c.status==='awaiting_approval')],
+    ['담당자 확인',cards.filter(c=>c.status==='escalated')],
+    ['처리 완료',cards.filter(c=>c.status==='closed')],
+  ];
+  $('cards').innerHTML=cols.map(([title,list])=>
+    `<section class="col"><h3>${title} (${list.length})</h3><div class="stack">${list.map(cardHtml).join('')||'<div class="empty">없음</div>'}</div></section>`).join('');
+}
+async function loadProducts(){
+  const inv=await api('/admin/inventory');
+  const rows=inv.products.map(p=>`<tr><td>${p.name}</td><td>${p.price.toLocaleString()}원</td><td>${p.stock}개</td>
+    <td><button onclick="adjustStock('${p.id}',1)">+1</button> <button onclick="adjustStock('${p.id}',-1)">-1</button></td></tr>`).join('');
+  $('productsPanel').innerHTML=`<h3>재고 관리</h3>
+    <p>재고 부족 ${inv.low_stock.length}개 · 품절 ${inv.out_of_stock.length}개</p>
+    <table style="width:100%;border-collapse:collapse"><tr><th align="left">상품</th><th align="left">가격</th><th align="left">재고</th><th></th></tr>${rows}</table>
+    <h3 style="margin-top:20px">상품 등록</h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="newName" placeholder="상품명"><input id="newPrice" placeholder="가격" type="number">
+      <input id="newStock" placeholder="재고" type="number"><button class="primary" onclick="createProduct()">등록</button>
+    </div>`;
+}
+async function adjustStock(id,delta){await api('/admin/products/'+id+'/stock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({delta})});loadProducts()}
+async function createProduct(){
+  await api('/admin/products',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({name:$('newName').value,price:+$('newPrice').value,stock:+$('newStock').value})});
+  loadProducts();
+}
+async function loadAdmin(){
+  const [tenant,channels,audit,policy]=await Promise.all([api('/admin/tenant'),api('/admin/channels'),api('/admin/audit'),api('/admin/policy')]);
+  $('adminPanel').innerHTML=
+    '<h3>테넌트</h3><pre>'+JSON.stringify(tenant,null,2)+'</pre>'+
+    '<h3>채널 연결 상태</h3><pre>'+JSON.stringify(channels,null,2)+'</pre>'+
+    '<h3>정책</h3><pre>'+JSON.stringify(policy,null,2)+'</pre>'+
+    '<h3>감사 로그</h3><pre>'+audit.slice(0,20).map(a=>a.created_at+' '+a.actor+' '+a.event).join('\n')+'</pre>';
+}
+async function toggleAdmin(){
+  const el=$('admin');
+  if(el.style.display!=='none'){el.style.display='none';return}
+  const [prompts,docs,policy]=await Promise.all([api('/admin/prompts'),api('/admin/documents'),api('/admin/policy')]);
+  el.innerHTML='<h3 style="margin:0 0 10px">프롬프트 (prompts.json)</h3>'
+    +Object.entries(prompts).map(([k,v])=>`<p style="font-size:13px;line-height:1.6"><b>${k}</b><br>${v}</p>`).join('')
+    +'<h3 style="margin:16px 0 10px">정책 (DB, 버전 '+policy.version+')</h3>'
+    +`<p style="font-size:13px;line-height:1.6">자동 환불 한도 ${policy.auto_refund_limit.toLocaleString()}원 · 교환 기간 ${policy.exchange_window_days}일 · 쿠폰 최대 ${policy.coupon_max_amount.toLocaleString()}원<br>위험 키워드: ${policy.escalate_keywords.join(', ')}</p>`
+    +'<h3 style="margin:16px 0 10px">RAG 문서 (DB)</h3>'
+    +docs.map(d=>`<p style="font-size:13px;line-height:1.6"><b>[${d.kind}] ${d.title}</b><br>${d.body}</p>`).join('');
+  el.style.display='block';
+}
+async function showView(name,btn){
+  document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
+  document.getElementById('view-'+name).classList.add('active');
+  document.querySelectorAll('aside nav button').forEach(b=>b.classList.remove('active'));
+  if(btn)btn.classList.add('active');
+  if(name==='metrics'){
+    const m=await api('/metrics/daily');
+    document.getElementById('metricsPanel').innerHTML='<h3>오늘 지표</h3>'
+      +`<p>문의 ${m.total_inquiries}건 · 자동 처리 ${Math.round(m.auto_rate*100)}% · 사람 넘김 ${Math.round(m.escalation_rate*100)}% · 평균 ${m.avg_latency_ms}ms</p>`
+      +'<p>분류별: '+Object.entries(m.by_category).map(([k,v])=>k+' '+v+'건').join(' · ')+'</p>';
+  }
+  if(name==='products') loadProducts(); else if(false){
+    const list=await api('/products');
+    document.getElementById('productsPanel').innerHTML='<h3>상품·재고 (쇼핑몰 DB 참조)</h3><table><tr><th>상품</th><th>가격</th><th>재고</th><th>인원</th><th>시간</th></tr>'
+      +list.map(p=>`<tr><td>${p.name}</td><td>${p.price.toLocaleString()}원</td><td>${p.stock||'품절'}</td><td>${p.players_min}~${p.players_max}인</td><td>약 ${p.play_time}분</td></tr>`).join('')+'</table>';
+  }
+  if(name==='admin') loadAdmin();
+}
+let chatQueue=[];
+function chatAdd(html,align){
+  const d=document.createElement('div');
+  d.style.cssText='max-width:85%;padding:12px 15px;border-radius:16px;font-size:14.5px;line-height:1.6;'+(align==='right'?'align-self:flex-end;background:#191817;color:#f7f2e7':'align-self:flex-start;background:#f4f1ea');
+  d.innerHTML=html;
+  $('chatLog').appendChild(d);
+  d.scrollIntoView({behavior:'smooth'});
+  return d;
+}
+async function chatFetch(risk,echo=true){
+  if(echo) chatAdd(risk==='yellow'?'승인 대기 건을 가져와줘':'담당자 확인 건을 가져와줘','right');
+  const cards=await api('/inbox?risk='+risk);
+  chatQueue=cards.filter(c=>risk==='red'||c.status==='awaiting_approval');
+  if(!chatQueue.length){chatAdd('처리할 건이 없습니다.');return}
+  chatAdd(chatQueue.length+'건이 있습니다. 하나씩 보여드릴게요.');
+  chatNext(risk);
+}
+function chatNext(risk){
+  const c=chatQueue.shift();
+  if(!c){chatAdd('모두 처리했습니다.');load('yellow');return}
+  const reasons=JSON.parse(c.risk_reasons||'[]').join('<br>');
+  const actions=JSON.parse(c.actions||'[]').map(a=>a.tool).join(', ')||'없음';
+  const guide=risk==='yellow'
+    ? '돈·재고가 움직이는 처리라 승인이 필요합니다. 처리안을 확인하고 도장을 찍어주세요.'
+    : '정책 밖이거나 위험한 건이라 직접 확인이 필요합니다. 아래 가이드를 보고 처리 방향을 정해주세요.';
+  const box=chatAdd(`<b>${c.body}</b><br><br>${c.reply_draft||''}<br><br><span style="color:#6f6a63;font-size:13px">${reasons}<br>실행 계획: ${actions}<br>${guide}</span>`);
+  const row=document.createElement('div');
+  row.style.cssText='display:flex;gap:7px;margin-top:12px';
+  if(risk==='yellow'){
+    row.innerHTML=`<button class="approve" style="flex:1">도장 찍기</button><button>수정</button><button class="reject">반려</button>`;
+    const [approve,edit,reject]=row.children;
+    approve.onclick=async()=>{await decide(c.plan_id,'approve');chatAdd('승인했습니다. 실행했어요.');chatNext(risk)};
+    edit.onclick=async()=>{await decide(c.plan_id,'edit');chatAdd('수정 요청으로 기록했습니다.');chatNext(risk)};
+    reject.onclick=async()=>{await decide(c.plan_id,'reject');chatAdd('반려했습니다. 담당자 확인으로 넘겼어요.');chatNext(risk)};
+  }else{
+    row.innerHTML=`<button class="primary" style="flex:1">확인했어요, 다음</button>`;
+    row.children[0].onclick=()=>chatNext(risk);
+  }
+  box.appendChild(row);
+}
+async function chatAttach(input){
+  const f=input.files[0]; if(!f)return;
+  const data=await new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(f)});
+  const res=await fetch('https://shop.hyeheaglab.com/adapter/images',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({data,ext:f.name.split('.').pop()})});
+  const j=await res.json(); window._chatImageUrl=j.url;
+  chatAdd(`사진을 붙였습니다.<br><img src="${j.url}" style="width:220px;border-radius:12px;margin-top:6px">`,'right');
+}
+async function chatSend(){
+  const input=$('chatInput'); const text=input.value.trim(); if(!text)return;
+  input.value=''; chatAdd(text,'right');
+  if(text.includes('승인 대기')) return chatFetch('yellow',false);
+  if(text.includes('담당자 확인')) return chatFetch('red',false);
+  chatAdd('처리안을 만드는 중입니다…');
+  const r=await api('/operator/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text,image_url:window._chatImageUrl||''})});
+  if(!r.ok){chatAdd(r.message);return}
+  const a=r.args;
+  const box=chatAdd(`<b>승인 직전 페이지</b><br>도구: ${r.tool}<br>상품: ${a.name}`+
+    (a.price?`<br>가격: <b>${a.price.toLocaleString()}원</b>`:'')+
+    (a.stock!==undefined&&r.tool==='register_product'?`<br>재고: <b>${a.stock}개</b>`:'')+
+    (a.delta!==undefined&&r.tool==='adjust_stock'?`<br>재고 변경: <b>${a.delta>0?'+':''}${a.delta}</b>`:'')+
+    (a.description?`<br>설명: ${a.description}`:'')+(a.image_url?`<br><img src="${a.image_url}" style="width:100%;border-radius:12px;margin-top:8px">`:'')+
+    `<br><span style="color:#6f6a63;font-size:13px">승인하면 한판 즐겨봐에 바로 반영됩니다.</span>`);
+  const row=document.createElement('div');
+  row.style.cssText='display:flex;gap:7px;margin-top:12px';
+  row.innerHTML='<button class="approve" style="flex:1">도장 찍기</button><button class="reject">반려</button>';
+  const [approve,reject]=row.children;
+  approve.onclick=async()=>{await decide(r.plan_id,'approve');chatAdd('승인했습니다. 쇼핑몰에 반영했어요.');load('yellow')};
+  reject.onclick=async()=>{await decide(r.plan_id,'reject');chatAdd('반려했습니다. 반영하지 않았어요.')};
+  box.appendChild(row);
+}
+load('');
+</script>
+</body>
+</html>
