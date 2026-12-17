@@ -232,13 +232,16 @@ def operator_request(body: OperatorIn):
     return {"inquiry_id": iid, "plan": plan, "preview": body.dict()}
 
 class OperatorChatIn(BaseModel):
-    text: str; image_url: str = ""
+    text: str
+    image_url: str = ""
+    pending: object = None
 
 @app.post("/operator/chat")
 def operator_chat(body: OperatorChatIn):
     """에이전트 전용 분기: 조회는 즉시, 변경은 승인 직전. 고객 문의 파이프라인과 분리."""
     from . import operator_agent
-    return operator_agent.handle(db, body.text, body.image_url or "")
+    pending = body.pending if isinstance(body.pending, dict) else None
+    return operator_agent.handle(db, body.text, body.image_url or "", pending=pending)
 
 
 def _spa_index():

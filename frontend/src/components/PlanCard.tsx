@@ -60,7 +60,7 @@ export function PlanCard({ card, onDecide }: Props) {
         </div>
         {card.decision ? (
           <div>
-            도장: {card.approver || '—'} · {card.decision}
+            승인자: {card.approver || '—'} · {card.decision}
             {card.decided_at ? ` · ${card.decided_at.slice(0, 19)}` : ''}
           </div>
         ) : null}
@@ -68,7 +68,7 @@ export function PlanCard({ card, onDecide }: Props) {
       {showActions && (
         <div className="actions">
           <button className="approve" onClick={() => onDecide(card.plan_id, 'approve')}>
-            도장 찍기
+            승인
           </button>
           <button onClick={() => onDecide(card.plan_id, 'edit')}>수정</button>
           <button className="reject" onClick={() => onDecide(card.plan_id, 'reject')}>

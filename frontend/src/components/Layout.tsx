@@ -17,7 +17,7 @@ const HEADER: Record<
   inbox: {
     title: '승인 인박스',
     stamp: '승인',
-    subtitle: '밤사이 쌓인 처리안을 신호등으로 보고 도장만 찍으세요.',
+    subtitle: '밤사이 쌓인 처리안을 신호등으로 보고 승인만 하세요.',
     showSummary: true,
   },
   chat: {

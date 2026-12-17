@@ -7,8 +7,8 @@ pipeline never stops (same fallback pattern as the boardgame project).
 """
 import json, os, urllib.request
 
-BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
-MODEL = os.environ.get("LLM_MODEL", "qwen3.5:4b")
+BASE_URL = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:8011/v1")
+MODEL = os.environ.get("LLM_MODEL", "qwen3.5-9b")
 
 def chat_json(system, user, schema, timeout=30):
     """Returns parsed dict, or None if LLM unavailable / output invalid."""

@@ -19,8 +19,11 @@ CREATE TABLE IF NOT EXISTS document(id TEXT PRIMARY KEY, tenant_id TEXT, title T
 
 class DB:
     def __init__(self, path=":memory:"):
-        self.conn = sqlite3.connect(path, check_same_thread=False)
+        self.conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
         self.conn.row_factory = sqlite3.Row
+        if path != ":memory:":
+            self.conn.execute("PRAGMA journal_mode=WAL")
+            self.conn.execute("PRAGMA busy_timeout=30000")
         self.conn.executescript(SCHEMA)
     def execute(self, sql, params=()):
         cur = self.conn.execute(sql, params); self.conn.commit(); return cur

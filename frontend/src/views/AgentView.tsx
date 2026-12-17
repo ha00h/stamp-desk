@@ -13,6 +13,7 @@ import type {
   InboxCard,
   OperatorChatResult,
   OperatorDiff,
+  OperatorPending,
   OperatorProductRow,
 } from '../types'
 
@@ -28,7 +29,7 @@ type Props = {
   onRefresh: () => void
 }
 
-const MODEL_LABEL = 'Qwen3.5-4B'
+const MODEL_LABEL = 'Qwen3.5-9B'
 const EXAMPLES = [
   '상품 리스트 가져와',
   '재고 현황 보여줘',
@@ -157,13 +158,13 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const [imageUrl, setImageUrl] = useState('')
   const [busy, setBusy] = useState(false)
   const queueRef = useRef<InboxCard[]>([])
-  const draftRef = useRef('')
   const idRef = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
   const composingRef = useRef(false)
   const clearAfterComposeRef = useRef(false)
+  const pendingRef = useRef<OperatorPending | null>(null)
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -235,7 +236,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     const actions = parseJsonList<{ tool: string }>(c.actions)
     const guide =
       risk === 'yellow'
-        ? '돈·재고가 움직이는 처리라 승인이 필요합니다. 처리안을 확인하고 도장을 찍어주세요.'
+        ? '돈·재고가 움직이는 처리라 승인이 필요합니다. 처리안을 확인하고 승인해 주세요.'
         : '정책 밖이거나 위험한 건이라 직접 확인이 필요합니다. 아래 가이드를 보고 처리 방향을 정해주세요.'
 
     let cardId = ''
@@ -273,11 +274,11 @@ export function AgentView({ onDecide, onRefresh }: Props) {
               onClick={async () => {
                 await onDecide(c.plan_id, 'approve')
                 replace(cardId, renderInboxCard('approved'))
-                add('도장을 찍었습니다. 실행했어요.')
+                add('승인했습니다. 실행했어요.')
                 showNext(risk)
               }}
             >
-              도장 찍기
+              승인
             </button>
             <button
               onClick={async () => {
@@ -308,7 +309,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           </div>
         ) : (
           <div style={{ marginTop: 10, color: '#6f6a63', fontSize: 13 }}>
-            {state === 'approved' ? '도장이 찍힌 카드입니다.' : '반려된 카드입니다.'}
+            {state === 'approved' ? '승인된 카드입니다.' : '반려된 카드입니다.'}
           </div>
         )}
       </div>
@@ -377,15 +378,18 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     setBusy(true)
     const loadingId = add('운영 요청을 해석하는 중입니다…', 'left', true)
-    const payload = draftRef.current ? `${draftRef.current}\n${value}` : value
     try {
       const r = await api<OperatorChatResult>(
         '/operator/chat',
-        jsonBody({ text: payload, image_url: imageUrl }),
+        jsonBody({
+          text: value,
+          image_url: imageUrl,
+          pending: pendingRef.current,
+        }),
       )
 
       if (r.mode === 'read' && r.ok) {
-        draftRef.current = ''
+        pendingRef.current = null
         replace(
           loadingId,
           <div>
@@ -403,11 +407,11 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       }
 
       if (r.mode === 'ask' || !r.ok) {
-        draftRef.current = payload
+        pendingRef.current = r.pending ?? null
         replace(
           loadingId,
           <div>
-            {r.message || '요청을 이해하지 못했습니다. 이어서 말씀해 주세요.'}
+            {r.message || '요청을 이해하지 못했습니다. 다시 말씀해 주세요.'}
             <ThinkBlock think={r.think} trace={r.trace} />
           </div>,
         )
@@ -415,7 +419,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       }
 
       if (r.mode === 'write' && r.args && r.plan_id) {
-        draftRef.current = ''
+        pendingRef.current = null
         setImageUrl('')
         const a = r.args
         const planId = r.plan_id
@@ -461,11 +465,11 @@ export function AgentView({ onDecide, onRefresh }: Props) {
                     onClick={async () => {
                       await onDecide(planId, 'approve')
                       replace(loadingId, renderApproval('approved'))
-                      add('도장을 찍었습니다. 쇼핑몰에 반영했어요.')
+                      add('승인했습니다. 쇼핑몰에 반영했어요.')
                       onRefresh()
                     }}
                   >
-                    도장 찍기
+                    승인
                   </button>
                   <button
                     className="reject"
@@ -482,7 +486,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             ) : (
               <span style={{ color: '#6f6a63', fontSize: 13 }}>
                 {state === 'approved'
-                  ? '도장이 찍힌 카드입니다. 변경이 반영되었습니다.'
+                  ? '승인된 카드입니다. 변경이 반영되었습니다.'
                   : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
               </span>
             )}
@@ -493,7 +497,6 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         return
       }
 
-      draftRef.current = payload
       replace(loadingId, r.message || '요청을 처리하지 못했습니다.')
     } catch (err) {
       replace(

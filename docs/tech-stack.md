@@ -6,7 +6,7 @@
 | --- | --- |
 | Python FastAPI | 문의 접수, 처리안 생성, 승인 상태 머신, 가드레일 판정, 칸반·지표 조회, 상품·재고 관리, 감사 로그, 어댑터 API |
 | SQLite | 문의·처리안·승인·실행·감사 로그·상품·재고·주문·정책·RAG 문서 저장 |
-| 로컬 Qwen3.5-4B (Kapitsa, 8011) | 문의 분류(category·urgency·secondary), 처리안(답변+actions) 생성 |
+| 로컬 Qwen3.5-9B (Kapitsa, 8011) | 문의 분류(category·urgency·secondary), 처리안(답변+actions) 생성 |
 | 스키마 강제 JSON (structured output) | `llm.chat_json`이 OpenAI 호환 `response_format.json_schema`로 분류·처리안·운영자 도구 추출. enum·required로 허용 밖 행동 차단 |
 | 키워드 RAG | 상품·정책 근거 검색. 근거가 없으면 가드레일이 빨강으로 넘김 |
 | 규칙 폴백 | LLM이 죽었을 때 분류·기본 액션으로 파이프라인 유지 |

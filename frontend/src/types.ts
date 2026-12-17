@@ -71,6 +71,11 @@ export type OperatorDiff = {
   warning?: string
 }
 
+export type OperatorPending = {
+  intent: string
+  slots: Record<string, unknown>
+}
+
 export type OperatorChatResult = {
   ok: boolean
   mode?: 'read' | 'write' | 'ask'
@@ -79,6 +84,7 @@ export type OperatorChatResult = {
   tool?: string
   args?: {
     name: string
+    product_name?: string
     price?: number
     stock?: number
     delta?: number
@@ -91,6 +97,8 @@ export type OperatorChatResult = {
   low_stock?: OperatorProductRow[]
   out_of_stock?: OperatorProductRow[]
   diff?: OperatorDiff
+  missing_slots?: string[]
+  pending?: OperatorPending | null
   think?: string[]
   trace?: {
     branch: string
