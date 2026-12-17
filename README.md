@@ -16,7 +16,7 @@ Approval-first AI agent for commerce support operations.
 > **공개 데모:** https://ha00h.github.io/stamp-desk/
 > 더미 데이터로 도는 정적 데모입니다. 승인 인박스 칸반과 에이전트 탭의 흐름을 브라우저에서 바로 볼 수 있습니다. 실제 로컬 LLM 분류·처리안 생성은 아래 로컬 실행에서 동작합니다.
 
-![Stamp Desk 구조](docs/images/architecture.png)
+![Stamp Desk 구조](https://shop.hyeheaglab.com/images/4d12f5e4-b3bf-4716-82ff-288b5e079f5f.png)
 
 ## 왜 만들었나
 
