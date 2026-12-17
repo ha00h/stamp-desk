@@ -290,12 +290,28 @@ function chatNext(risk){
   }
   box.appendChild(row);
 }
-function chatSend(){
+async function chatSend(){
   const input=$('chatInput'); const text=input.value.trim(); if(!text)return;
   input.value=''; chatAdd(text,'right');
-  if(text.includes('승인')) chatFetch('yellow',false);
-  else if(text.includes('담당자')||text.includes('확인')) chatFetch('red',false);
-  else chatAdd('승인 대기나 담당자 확인 건을 가져올 수 있습니다. 아래 버튼을 눌러보세요.');
+  if(text.includes('승인 대기')) return chatFetch('yellow',false);
+  if(text.includes('담당자 확인')) return chatFetch('red',false);
+  chatAdd('처리안을 만드는 중입니다…');
+  const r=await api('/operator/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+  if(!r.ok){chatAdd(r.message);return}
+  const a=r.args;
+  const box=chatAdd(`<b>승인 직전 페이지</b><br>도구: ${r.tool}<br>상품: ${a.name}`+
+    (a.price?`<br>가격: <b>${a.price.toLocaleString()}원</b>`:'')+
+    (a.stock!==undefined&&r.tool==='register_product'?`<br>재고: <b>${a.stock}개</b>`:'')+
+    (a.delta!==undefined&&r.tool==='adjust_stock'?`<br>재고 변경: <b>${a.delta>0?'+':''}${a.delta}</b>`:'')+
+    (a.description?`<br>설명: ${a.description}`:'')+
+    `<br><span style="color:#6f6a63;font-size:13px">승인하면 한판 즐겨봐에 바로 반영됩니다.</span>`);
+  const row=document.createElement('div');
+  row.style.cssText='display:flex;gap:7px;margin-top:12px';
+  row.innerHTML='<button class="approve" style="flex:1">도장 찍기</button><button class="reject">반려</button>';
+  const [approve,reject]=row.children;
+  approve.onclick=async()=>{await decide(r.plan_id,'approve');chatAdd('승인했습니다. 쇼핑몰에 반영했어요.');load('yellow')};
+  reject.onclick=async()=>{await decide(r.plan_id,'reject');chatAdd('반려했습니다. 반영하지 않았어요.')};
+  box.appendChild(row);
 }
 load('');
 </script>
