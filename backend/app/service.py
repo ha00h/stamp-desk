@@ -3,7 +3,7 @@ import json
 from .db import uid, now
 from .seed import TENANT
 
-ALLOWED_TOOLS = {"lookup_delivery", "check_stock", "issue_coupon", "create_exchange", "create_refund", "change_address", "recommend_products", "adjust_stock", "register_product", "hide_product"}
+ALLOWED_TOOLS = {"lookup_delivery", "check_stock", "issue_coupon", "create_exchange", "create_refund", "change_address", "recommend_products", "adjust_stock", "register_product", "hide_product", "update_product"}
 READ_ONLY = {"lookup_delivery", "check_stock", "recommend_products"}
 
 class InvalidTransition(Exception): pass
@@ -62,15 +62,26 @@ def create_plan(db, inquiry_id, reply_draft, actions, evidence_ids, model="local
     return db.one("SELECT * FROM plan WHERE id=?", (pid,))
 
 def execute_plan(db, plan_id):
+    from .adapter import execute_tool, AdapterError
     plan = db.one("SELECT * FROM plan WHERE id=?", (plan_id,))
     actions = json.loads(plan["actions"])
+    ok = True
     for i, action in enumerate(actions):
         eid = uid()
+        try:
+            result = execute_tool(action["tool"], action.get("args"))
+            status, detail = "done", result
+        except AdapterError as e:
+            ok = False
+            status, detail = "failed", {"ok": False, "error": str(e)}
         db.execute("INSERT INTO execution VALUES (?,?,?,?,?,?,?,?)",
-                   (eid, plan_id, i, action["tool"], "done", json.dumps({"ok": True}), 0, None))
-        db.audit(TENANT, "system", "executed", "execution", eid, {"tool": action["tool"]})
-    db.execute("UPDATE inquiry SET status='closed', updated_at=? WHERE id=?", (now(), plan["inquiry_id"]))
-    return True
+                   (eid, plan_id, i, action["tool"], status,
+                    json.dumps(detail, ensure_ascii=False, default=str), 0, None))
+        db.audit(TENANT, "system", "executed" if status == "done" else "execution_failed",
+                 "execution", eid, {"tool": action["tool"], "status": status})
+    db.execute("UPDATE inquiry SET status=?, updated_at=? WHERE id=?",
+               ("closed" if ok else "escalated", now(), plan["inquiry_id"]))
+    return ok
 
 def decide(db, plan_id, approver, decision, idempotency_key, edit_note=None):
     """approve / reject / edit. Idempotent: same key returns existing decision."""
