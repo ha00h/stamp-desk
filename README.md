@@ -16,6 +16,8 @@ Approval-first AI agent for commerce support operations.
 > **공개 데모:** https://ha00h.github.io/stamp-desk/
 > 더미 데이터로 도는 정적 데모입니다. 승인 인박스 칸반과 에이전트 탭의 흐름을 브라우저에서 바로 볼 수 있습니다. 실제 로컬 LLM 분류·처리안 생성은 아래 로컬 실행에서 동작합니다.
 
+![Stamp Desk 구조](docs/images/architecture.png)
+
 ## 왜 만들었나
 
 상담 자동화는 지금까지 "답변"에서 멈춰 있습니다. 챗봇이 추천 답변을 만들어줘도 환불·교환 같은 실제 처리는 사람이 주문 시스템을 열어 손으로 합니다. 반대로 AI에게 처리를 통째로 맡기면 정책 밖 약속과 잘못된 환불로 사고가 납니다.
