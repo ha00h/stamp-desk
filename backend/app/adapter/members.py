@@ -1,11 +1,12 @@
 """Member adapter — admin member list (no public adapter list yet)."""
 from .common import AdapterError, call, match_text, normalize_column_list, project_rows, take_str_filters
 
-COLUMNS = ("id", "email", "name", "phone", "created_at")
+# 샵 실제 필드: name, email, grade, point (+ id, created_at)
+COLUMNS = ("id", "name", "email", "grade", "point")
 MEMBER_COLUMNS = COLUMNS  # back-compat
-LIST_COLUMN_KEYS = COLUMNS
+LIST_COLUMN_KEYS = ("id", "name", "email", "grade", "point", "created_at")
 DEFAULT_LIST_COLUMNS = COLUMNS
-LIST_FILTER_KEYS = ("q", "email", "name_like")
+LIST_FILTER_KEYS = ("q", "email", "name_like", "grade")
 TOOLS = set()  # no write tools yet
 
 
@@ -14,13 +15,11 @@ def normalize_columns(columns=None) -> list:
 
 
 def normalize_filters(filters=None) -> dict:
-    """Member list filters: q (이름·이메일·전화), email, name_like."""
+    """Member list filters: q (이름·이메일), email, name_like, grade."""
     raw = dict(filters or {})
-    # slots may use member_q
     if not raw.get("q") and raw.get("member_q"):
         raw["q"] = raw.get("member_q")
     out = take_str_filters(raw, LIST_FILTER_KEYS)
-    # collapse name_like into q when q empty
     if "name_like" in out and "q" not in out:
         out["q"] = out.pop("name_like")
     elif "name_like" in out:
@@ -36,9 +35,12 @@ def list_members(filters=None, columns=None):
     if not isinstance(rows, list):
         raise AdapterError("admin members: expected list")
     raw_count = len(rows)
+    grade = (f.get("grade") or "").strip()
+    if grade:
+        rows = [r for r in rows if str(r.get("grade") or "") == grade]
     q = (f.get("q") or f.get("email") or "").strip()
     if q:
-        rows = [r for r in rows if match_text(r, q, ("id", "email", "name", "phone"))]
+        rows = [r for r in rows if match_text(r, q, ("id", "email", "name", "grade"))]
     projected = project_rows(rows, cols)
     meta = {
         "http": "GET /api/admin/members",

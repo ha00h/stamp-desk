@@ -149,6 +149,8 @@ const COL_LABELS: Record<string, string> = {
   visible: '공개',
   email: '이메일',
   phone: '전화',
+  grade: '등급',
+  point: '포인트',
   created_at: '생성',
   status: '상태',
   customer_ref: '고객',
@@ -159,10 +161,16 @@ const COL_LABELS: Record<string, string> = {
   id: 'ID',
 }
 
-function colLabel(col: string, domain?: string) {
-  if (col === 'name' && (domain === 'product' || !domain)) return '상품'
-  if (col === 'name' && domain === 'member') return '이름'
-  if (col === 'created_at' && domain === 'member') return '가입'
+function colLabel(col: string, domain?: string, columns?: string[]) {
+  const memberish =
+    domain === 'member' ||
+    !!columns?.some((c) => c === 'grade' || c === 'point' || c === 'email')
+  if (col === 'name') {
+    if (memberish) return '이름'
+    if (domain === 'product' || !domain) return '상품'
+    return '이름'
+  }
+  if (col === 'created_at' && memberish) return '가입'
   return COL_LABELS[col] || col
 }
 
@@ -178,6 +186,10 @@ function cellValue(col: string, row: Record<string, unknown>) {
   if (col === 'price' || col === 'total') {
     const n = typeof raw === 'number' ? raw : Number(raw)
     return Number.isFinite(n) ? formatWon(n) : String(raw)
+  }
+  if (col === 'point') {
+    const n = typeof raw === 'number' ? raw : Number(raw)
+    return Number.isFinite(n) ? n.toLocaleString('ko-KR') : String(raw)
   }
   if (col === 'stock') return `${raw}개`
   if (col === 'visible') return visibleLabel(typeof raw === 'number' ? raw : Number(raw))
@@ -206,7 +218,7 @@ function DomainTable({
       <thead>
         <tr>
           {viewCols.map((c) => (
-            <th key={c}>{colLabel(c, domain)}</th>
+            <th key={c}>{colLabel(c, domain, columns)}</th>
           ))}
         </tr>
       </thead>

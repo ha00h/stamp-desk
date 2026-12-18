@@ -257,8 +257,8 @@ class OperatorAgentTest(unittest.TestCase):
 
     def test_list_members_domain_read(self):
         sample = [
-            {"id": "m1", "email": "a@x.com", "name": "홍길동", "phone": "010", "created_at": "2026-01-01"},
-            {"id": "m2", "email": "b@x.com", "name": "김철수", "phone": "011", "created_at": "2026-01-02"},
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "grade": "일반", "point": 100},
+            {"id": "m2", "email": "b@x.com", "name": "김철수", "grade": "VIP", "point": 500},
         ]
         with self._offline(), patch.object(
             operator_agent.agent.adapter, "list_members", return_value=(sample, {"http": "mock"})
@@ -273,8 +273,8 @@ class OperatorAgentTest(unittest.TestCase):
     def test_list_members_info_phrase_no_q_filter(self):
         """'회원 정보를 가져와줘'에서 '정보를'을 검색어로 쓰지 않는다."""
         sample = [
-            {"id": "m1", "email": "a@x.com", "name": "홍길동", "phone": "010", "created_at": "2026-01-01"},
-            {"id": "m2", "email": "b@x.com", "name": "김철수", "phone": "011", "created_at": "2026-01-02"},
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "grade": "일반", "point": 100},
+            {"id": "m2", "email": "b@x.com", "name": "김철수", "grade": "VIP", "point": 500},
         ]
         with self._offline(), patch.object(
             operator_agent.agent.adapter,
@@ -292,7 +292,7 @@ class OperatorAgentTest(unittest.TestCase):
 
     def test_list_members_search_keeps_real_q(self):
         sample = [
-            {"id": "m1", "email": "a@x.com", "name": "홍길동", "phone": "010", "created_at": "2026-01-01"},
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "grade": "일반", "point": 100},
         ]
         with self._offline(), patch.object(
             operator_agent.agent.adapter,
@@ -305,9 +305,25 @@ class OperatorAgentTest(unittest.TestCase):
         call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
         self.assertEqual((call_filters or {}).get("q"), "홍길동")
 
+    def test_list_members_possessive_name_q(self):
+        """'문채원의 회원 정보' → member_q=문채원, 기본 컬럼 name/email/grade/point."""
+        sample = [
+            {"id": "m1", "name": "문채원", "email": "c@x.com", "grade": "일반", "point": 10},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_members",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "문채원의 회원 정보를 보여줘")
+        self.assertTrue(r["ok"])
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("q"), "문채원")
+        self.assertEqual(r.get("columns"), ["id", "name", "email", "grade", "point"])
+
     def test_list_members_email_only_columns(self):
         sample = [
-            {"id": "m1", "email": "a@x.com", "name": "홍길동"},
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "grade": "일반", "point": 0},
         ]
         with self._offline(), patch.object(
             operator_agent.agent.adapter,

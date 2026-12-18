@@ -4,13 +4,13 @@ from typing import Optional
 # 한국어 컬럼 힌트 → 도메인 컬럼키
 COLUMN_ALIASES = {
     "member": {
-        "이메일": "email",
-        "메일": "email",
         "이름": "name",
         "성함": "name",
-        "전화": "phone",
-        "휴대폰": "phone",
-        "연락처": "phone",
+        "이메일": "email",
+        "메일": "email",
+        "등급": "grade",
+        "포인트": "point",
+        "적립": "point",
         "가입": "created_at",
         "등록일": "created_at",
     },
@@ -78,6 +78,7 @@ def member_filters_from_slots(slots: Optional[dict] = None) -> dict:
         "q": (slots.get("member_q") or slots.get("q") or "").strip(),
         "email": (slots.get("email") or "").strip(),
         "name_like": (slots.get("name_like") or "").strip(),
+        "grade": (slots.get("grade") or "").strip(),
     }
 
 
