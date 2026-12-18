@@ -51,8 +51,8 @@ export type Inventory = {
 
 export type OperatorProductRow = {
   id: string
-  name: string
-  price: number
+  name?: string
+  price?: number
   stock?: number
   category?: string
 }
@@ -94,6 +94,7 @@ export type OperatorChatResult = {
   plan_id?: string
   risk_level?: RiskLevel
   products?: OperatorProductRow[]
+  columns?: string[]
   low_stock?: OperatorProductRow[]
   out_of_stock?: OperatorProductRow[]
   diff?: OperatorDiff

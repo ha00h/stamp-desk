@@ -32,26 +32,41 @@ type Props = {
 const MODEL_LABEL = 'Qwen3.5-9B'
 const EXAMPLES = [
   '상품 리스트 가져와',
-  '재고 현황 보여줘',
+  '재고가 10개 미만인 상품의 이름만 알려줘',
+  '50000원 보다 비싼 상품만 보여줘',
   '윙스팬 55000원 재고 10개로 등록해줘',
-  '승인 대기 가져와줘',
 ]
+
+const COL_LABELS: Record<string, string> = {
+  name: '상품',
+  price: '가격',
+  stock: '재고',
+  category: '카테고리',
+}
 
 function ProductTable({
   products,
+  columns,
   highlight,
 }: {
   products: OperatorProductRow[]
+  columns?: string[]
   highlight?: 'low' | 'out'
 }) {
+  const cols =
+    columns?.filter((c) => c !== 'id' && c !== 'visible') ??
+    (['name', 'price', 'stock', 'category'] as const).filter((c) =>
+      products.some((p) => (p as Record<string, unknown>)[c] !== undefined),
+    )
+  const viewCols = cols.length ? cols : ['name', 'price', 'stock', 'category']
+
   return (
     <table className="agent-product-table">
       <thead>
         <tr>
-          <th>상품</th>
-          <th>가격</th>
-          <th>재고</th>
-          <th>카테고리</th>
+          {viewCols.map((c) => (
+            <th key={c}>{COL_LABELS[c] || c}</th>
+          ))}
         </tr>
       </thead>
       <tbody>
@@ -62,15 +77,20 @@ function ProductTable({
               ? 'out'
               : highlight === 'low' && stock > 0 && stock <= 5
                 ? 'low'
-                : stock === 0
+                : viewCols.includes('stock') && stock === 0
                   ? 'out'
                   : ''
           return (
             <tr key={p.id} className={tone}>
-              <td>{p.name}</td>
-              <td>{formatWon(p.price)}</td>
-              <td>{stock}개</td>
-              <td>{p.category || '-'}</td>
+              {viewCols.map((c) => {
+                if (c === 'price')
+                  return <td key={c}>{p.price != null ? formatWon(p.price) : '—'}</td>
+                if (c === 'stock')
+                  return <td key={c}>{p.stock != null ? `${p.stock}개` : '—'}</td>
+                if (c === 'name') return <td key={c}>{p.name || '—'}</td>
+                if (c === 'category') return <td key={c}>{p.category || '—'}</td>
+                return <td key={c}>{String((p as Record<string, unknown>)[c] ?? '—')}</td>
+              })}
             </tr>
           )
         })}
@@ -411,6 +431,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             {r.products?.length ? (
               <ProductTable
                 products={r.products}
+                columns={r.columns}
                 highlight={r.intent === 'inventory' ? 'low' : undefined}
               />
             ) : null}

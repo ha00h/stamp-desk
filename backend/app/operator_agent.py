@@ -28,20 +28,29 @@ INTENT_SCHEMA = {
         "description": {"type": "string"},
         "min_price": {"type": "integer"},
         "max_price": {"type": "integer"},
+        "min_stock": {"type": "integer"},
+        "max_stock": {"type": "integer"},
+        "stock_lt": {"type": "integer"},
+        "stock_gt": {"type": "integer"},
     },
     "required": [
         "intent", "name", "price", "stock", "delta", "category", "description",
-        "min_price", "max_price",
+        "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
     ],
     "additionalProperties": False,
 }
 
 SYSTEM = (
-    "너는 쇼핑몰 운영 에이전트다. 고객 상담이 아니라 판매자 운영 요청만 다룬다. "
-    "intent를 고르고, 필드 의미를 엄격히 지켜라.\n"
+    "너는 쇼핑몰 운영 에이전트다. 고객 상담이 아니라 판매자 운영 요청만 다룬다.\n"
+    "반드시 먼저 CRUD 관점으로 문장을 분석한 뒤 intent를 고른다.\n"
+    "CRUD 매핑:\n"
+    "- R(조회): list_products, inventory, check_stock → 즉시 조회만, DB 변경 없음\n"
+    "- C(생성): register_product → 승인 후 등록\n"
+    "- U(수정): update_product, adjust_stock → 승인 후 변경\n"
+    "- D(삭제/비공개): hide_product → 승인 후 비공개\n"
     "intent:\n"
-    "- list_products: 상품 목록/리스트/보여줘/필터 조회(가격 이상·이하·비싼·싼 포함)\n"
-    "- inventory: 전체 재고 현황·품절·부족\n"
+    "- list_products: 상품 목록/필터 조회(가격·재고 조건, 이름만 알려줘 포함)\n"
+    "- inventory: 전체 재고 현황·기본 부족/품절 요약(구체 숫자 조건 없으면)\n"
     "- check_stock: 특정 상품 재고 확인\n"
     "- register_product: 신규 등록\n"
     "- update_product: 기존 상품의 가격·설명·사진·이름 수정\n"
@@ -49,14 +58,44 @@ SYSTEM = (
     "- hide_product: 비공개\n"
     "- unknown: 판단 불가\n"
     "필드 규칙:\n"
-    "- name: 실제 상품명만. 문장 전체·숫자만·'50000원 보다…' 같은 요청문은 절대 name에 넣지 마라. 없으면 빈 문자열.\n"
+    "- name: 실제 상품명만. 문장 전체·숫자만·요청문은 절대 name에 넣지 마라. 없으면 빈 문자열.\n"
     "- price/stock: 등록·수정에서 설정할 값만. 조회 필터에 쓰지 마라.\n"
-    "- min_price/max_price: 목록 필터용. "
-    "'N원 이상/보다 비싼/초과'→min_price=N, 'N원 이하/보다 싼/미만'→max_price=N. "
-    "필터 없으면 0.\n"
+    "- min_price/max_price: 목록 가격 필터. "
+    "'N원 이상/보다 비싼/초과'→min_price=N, 'N원 이하/보다 싼'→max_price=N. 없으면 0.\n"
+    "- min_stock/max_stock: 재고 이상/이하(포함). '재고 N개 이상'→min_stock, '재고 N개 이하'→max_stock.\n"
+    "- stock_lt/stock_gt: 재고 미만/초과(미포함). '재고 N개 미만/보다 적은'→stock_lt=N. 없으면 0.\n"
     "- category: 사용자가 명시한 가족·전략·협력·모험·경영만. 추측하지 말고 없으면 빈 문자열.\n"
     "- delta: 재고 증감만. 없으면 0.\n"
-    "조회(list_products/inventory)는 상품명이 필요 없다. check_stock·변경은 상품명이 필요하다."
+    "조회(R)는 상품명이 필요 없을 수 있다. check_stock·C/U/D는 상품명이 필요하다."
+)
+
+# R 전용: intent 확정 후 LLM이 SELECT SQL을 직접 작성
+READ_SQL_SCHEMA = {
+    "type": "object",
+    "properties": {"sql": {"type": "string"}},
+    "required": ["sql"],
+    "additionalProperties": False,
+}
+
+READ_SQL_SYSTEM = (
+    "너는 쇼핑몰 product 테이블용 읽기 SQL만 작성한다. SELECT 한 문장만 출력한다.\n"
+    "허용 컬럼: id, name, price, stock, category, visible\n"
+    "규칙:\n"
+    "- SELECT만. INSERT/UPDATE/DELETE/DROP/JOIN/UNION/서브쿼리/다른 테이블 금지.\n"
+    "- FROM product 만 사용.\n"
+    "- 사용자가 특정 항목만 보여 달라고 하면 SELECT에 그 컬럼만 넣는다. "
+    "행 식별을 위해 id는 가능하면 함께 넣는다.\n"
+    "  예: '재고와 상품명만 보여줘' → "
+    "SELECT id, name, stock FROM product WHERE COALESCE(visible, 1) = 1 ORDER BY name\n"
+    "- 가격/재고 조건이 있으면 WHERE에 반영한다.\n"
+    "- 특정 상품 재고 확인이면 name 조건으로 한 행만.\n"
+    "- 세미콜론 없이 한 줄로."
+)
+
+ALLOWED_READ_COLS = ("id", "name", "price", "stock", "category", "visible")
+_FORBIDDEN_SQL = re.compile(
+    r"(?is)\b(INSERT|UPDATE|DELETE|DROP|ALTER|ATTACH|DETACH|PRAGMA|UNION|JOIN|REPLACE|"
+    r"CREATE|TRUNCATE|EXEC|EXECUTE|INTO)\b|;|--|/\*"
 )
 
 NOISE_NAMES = {
@@ -64,19 +103,20 @@ NOISE_NAMES = {
 }
 
 
-def _catalog_from_adapter():
-    """Shop live catalog. Returns (rows, source) or raises."""
-    rows = []
-    for p in adapter.list_products():
-        rows.append({
+def _catalog_from_adapter(filters=None):
+    """Shop live catalog. Returns rows or raises. filters → adapter query/SQL."""
+    rows, _meta = adapter.list_products(filters)
+    out = []
+    for p in rows:
+        out.append({
             "id": p.get("id"),
             "name": p.get("name") or "",
             "price": int(p.get("price") or 0),
             "stock": int(p.get("stock") or 0),
             "category": p.get("category") or "",
         })
-    rows.sort(key=lambda r: len(r["name"]), reverse=True)
-    return rows
+    out.sort(key=lambda r: len(r["name"]), reverse=True)
+    return out
 
 
 def _known_products(db):
@@ -90,17 +130,34 @@ def _known_products(db):
     return db.all("SELECT id, name, price, stock, category FROM product ORDER BY length(name) DESC")
 
 
-def _catalog_source(db):
+def _catalog_source(db, filters=None):
+    """Load catalog. With filters, prefer adapter query; else full catalog for name match."""
     try:
+        if filters:
+            rows, meta = adapter.list_products(filters)
+            mapped = [{
+                "id": p.get("id"),
+                "name": p.get("name") or "",
+                "price": int(p.get("price") or 0),
+                "stock": int(p.get("stock") or 0),
+                "category": p.get("category") or "",
+            } for p in rows]
+            return mapped, "adapter", meta
         rows = _catalog_from_adapter()
         if rows:
-            return rows, "adapter"
+            return rows, "adapter", {
+                "http": f"GET {adapter.product_list_path()}",
+                "sql": adapter.product_list_sql(),
+                "filters": {},
+            }
     except adapter.AdapterError:
         pass
-    return (
-        db.all("SELECT id, name, price, stock, category FROM product ORDER BY length(name) DESC"),
-        "db",
-    )
+    sql = adapter.local_product_sql(filters)
+    return db.all(sql), "db", {
+        "http": "(local db)",
+        "sql": sql,
+        "filters": adapter.normalize_filters(filters),
+    }
 
 
 def _is_name_char(ch: str) -> bool:
@@ -167,9 +224,14 @@ def _rule_intent(text: str, products) -> Optional[str]:
     # 가격 필터 조회: "50000원 보다 비싼 상품만 보여줘"
     if re.search(r"\d[\d,]*\s*원", t) and any(
         k in t for k in ("이상", "이하", "보다 비", "보다 싼", "초과", "미만", "비싼", "싼 ")
-    ) and any(k in t for k in ("보여", "상품", "리스트", "목록", "조회", "필터")):
+    ) and any(k in t for k in ("보여", "상품", "리스트", "목록", "조회", "필터", "알려")):
         return "list_products"
-    if any(k in t for k in ("리스트", "목록", "전체 상품", "상품 보여", "상품 가져와", "상품 현황", "만 보여")):
+    # 재고 조건 조회: "재고가 10개 미만인 상품의 이름만 알려줘"
+    if re.search(r"재고.{0,12}\d+", t) and any(
+        k in t for k in ("미만", "이하", "이상", "초과", "보다 적", "보다 많", "부족한")
+    ) and any(k in t for k in ("상품", "목록", "리스트", "보여", "알려", "이름", "조회", "필터")):
+        return "list_products"
+    if any(k in t for k in ("리스트", "목록", "전체 상품", "상품 보여", "상품 가져와", "상품 현황", "만 보여", "이름만")):
         return "list_products"
     if any(k in t for k in ("재고 현황", "재고 리스트", "인벤토리", "재고 알려", "재고 보여")):
         return "inventory"
@@ -317,40 +379,251 @@ def _product_row(p, fields=("id", "name", "price", "stock", "category")):
     return {k: p[k] for k in fields}
 
 
-def _apply_list_filters(products: list, slots: Optional[dict] = None) -> list:
+def _list_filters_from_slots(slots: Optional[dict] = None) -> dict:
+    """Slots → adapter/SQL filter dict. 0 means unset except max_stock=0 (품절)."""
     slots = slots or {}
-    out = list(products)
-    min_price = int(slots.get("min_price") or 0)
-    max_price = int(slots.get("max_price") or 0)
-    category = (slots.get("category") or "").strip()
-    if min_price:
-        out = [p for p in out if int(p.get("price") or 0) >= min_price]
-    if max_price:
-        out = [p for p in out if int(p.get("price") or 0) <= max_price]
-    if category:
-        out = [p for p in out if (p.get("category") or "") == category]
-    return out
+    f = {}
+    for k in ("min_price", "max_price", "min_stock", "stock_gt"):
+        v = slots.get(k)
+        if v in (None, "", 0, "0"):
+            continue
+        try:
+            f[k] = int(v)
+        except (TypeError, ValueError):
+            continue
+    v = slots.get("max_stock")
+    if v is not None and v != "":
+        try:
+            f["max_stock"] = int(v)
+        except (TypeError, ValueError):
+            pass
+    v = slots.get("stock_lt")
+    if v not in (None, "", 0, "0"):
+        try:
+            f["stock_lt"] = int(v)
+        except (TypeError, ValueError):
+            pass
+    cat = (slots.get("category") or "").strip()
+    if cat:
+        f["category"] = cat
+    return f
 
 
 def _filter_summary(slots: Optional[dict] = None) -> str:
-    slots = slots or {}
+    f = _list_filters_from_slots(slots)
     parts = []
-    if slots.get("min_price"):
-        parts.append(f"{int(slots['min_price']):,}원 이상")
-    if slots.get("max_price"):
-        parts.append(f"{int(slots['max_price']):,}원 이하")
-    if slots.get("category"):
-        parts.append(f"카테고리 {slots['category']}")
+    if "min_price" in f:
+        parts.append(f"{f['min_price']:,}원 이상")
+    if "max_price" in f:
+        parts.append(f"{f['max_price']:,}원 이하")
+    if "min_stock" in f:
+        parts.append(f"재고 {f['min_stock']}개 이상")
+    if "max_stock" in f:
+        parts.append(f"재고 {f['max_stock']}개 이하")
+    if "stock_lt" in f:
+        parts.append(f"재고 {f['stock_lt']}개 미만")
+    if "stock_gt" in f:
+        parts.append(f"재고 {f['stock_gt']}개 초과")
+    if "category" in f:
+        parts.append(f"카테고리 {f['category']}")
     return " · ".join(parts)
 
 
-def _do_read(db, intent: str, name: str = "", slots: Optional[dict] = None):
-    rows, src = _catalog_source(db)
-    # stable display order by name
-    rows = sorted(rows, key=lambda r: r["name"])
+def _parse_select_columns(sql: str) -> list:
+    m = re.search(r"(?is)^\s*SELECT\s+(.*?)\s+FROM\s+", sql)
+    if not m:
+        return []
+    cols = []
+    for part in m.group(1).split(","):
+        tok = part.strip()
+        if not tok or tok == "*":
+            return list(ALLOWED_READ_COLS)
+        # name AS n / table.name
+        tok = re.sub(r"(?i)\s+AS\s+\w+$", "", tok).strip()
+        tok = tok.split(".")[-1].strip().strip("`\"[]")
+        if tok.lower() in ALLOWED_READ_COLS:
+            cols.append(tok.lower())
+    return cols
+
+
+def _filters_from_sql(sql: str) -> dict:
+    """Best-effort WHERE → adapter filter dict."""
+    f = {}
+    if m := re.search(r"(?i)\bprice\s*>=\s*(\d+)", sql):
+        f["min_price"] = int(m.group(1))
+    if m := re.search(r"(?i)\bprice\s*<=\s*(\d+)", sql):
+        f["max_price"] = int(m.group(1))
+    if m := re.search(r"(?i)\bstock\s*>=\s*(\d+)", sql):
+        f["min_stock"] = int(m.group(1))
+    if m := re.search(r"(?i)\bstock\s*<=\s*(\d+)", sql):
+        f["max_stock"] = int(m.group(1))
+    if m := re.search(r"(?i)\bstock\s*<\s*(\d+)", sql):
+        f["stock_lt"] = int(m.group(1))
+    if m := re.search(r"(?i)\bstock\s*>\s*(\d+)", sql):
+        f["stock_gt"] = int(m.group(1))
+    if m := re.search(r"(?i)\bcategory\s*=\s*'([^']+)'", sql):
+        f["category"] = m.group(1)
+    return f
+
+
+def _validate_read_sql(sql: str) -> Optional[dict]:
+    """Return {sql, columns} or None if unsafe / invalid."""
+    if not sql or not isinstance(sql, str):
+        return None
+    s = sql.strip().rstrip(";").strip()
+    if not re.match(r"(?is)^SELECT\s+", s):
+        return None
+    if _FORBIDDEN_SQL.search(s):
+        return None
+    if not re.search(r"(?is)\bFROM\s+product\b", s):
+        return None
+    cols = _parse_select_columns(s)
+    if not cols:
+        return None
+    unknown = [c for c in cols if c not in ALLOWED_READ_COLS]
+    if unknown:
+        return None
+    return {"sql": s, "columns": cols, "filters": _filters_from_sql(s)}
+
+
+def _fallback_read_sql(intent: str, slots: Optional[dict], name: str = "") -> dict:
+    filters = _list_filters_from_slots(slots) if intent == "list_products" else {}
+    if intent == "check_stock" and name:
+        nm = name.replace("'", "''")
+        sql = (
+            "SELECT id, name, price, stock, category FROM product "
+            f"WHERE COALESCE(visible, 1) = 1 AND name = '{nm}'"
+        )
+        return {"sql": sql, "columns": ["id", "name", "price", "stock", "category"], "filters": {}}
+    sql = adapter.product_list_sql(filters)
+    return {
+        "sql": sql,
+        "columns": ["id", "name", "price", "stock", "category"],
+        "filters": filters,
+    }
+
+
+def _llm_write_read_sql(text: str, intent: str, slots: Optional[dict], name: str = "") -> Optional[dict]:
+    """LLM이 R용 SELECT SQL을 작성 → 검증."""
+    slot_bits = _slot_summary(slots or {})
+    user = (
+        f"intent: {intent}\n"
+        f"상품명 힌트: {name or '(없음)'}\n"
+        f"슬롯: {slot_bits}\n"
+        f"사용자 요청: {text}"
+    )
+    out = chat_json(READ_SQL_SYSTEM, user, READ_SQL_SCHEMA)
+    if not out or not out.get("sql"):
+        return None
+    return _validate_read_sql(str(out["sql"]))
+
+
+def _project_rows(rows: list, columns: list) -> list:
+    """Keep id for UI keys even if not requested; expose only requested cols (+id)."""
+    show = list(columns)
+    if "id" not in show:
+        show = ["id"] + show
+    out = []
+    for r in rows:
+        item = {}
+        for c in show:
+            if c == "visible":
+                continue
+            if c in r:
+                item[c] = r[c]
+            elif c == "id":
+                item["id"] = r.get("id") or r.get("name") or ""
+        # ensure name/stock types when present
+        if "price" in item and item["price"] is not None:
+            item["price"] = int(item["price"])
+        if "stock" in item and item["stock"] is not None:
+            item["stock"] = int(item["stock"])
+        out.append(item)
+    return out
+
+
+def _run_local_read_sql(db, sql: str) -> list:
+    """Adapt shop-oriented SQL to local stamp_desk.db (no visible column)."""
+    local = re.sub(r"(?i)COALESCE\s*\(\s*visible\s*,\s*1\s*\)\s*=\s*1", "1=1", sql)
+    local = re.sub(r"(?i)\bvisible\b", "1", local)
+    return db.all(local)
+
+
+def _do_read(
+    db,
+    intent: str,
+    name: str = "",
+    slots: Optional[dict] = None,
+    think: Optional[list] = None,
+    text: str = "",
+):
+    slot_filters = _list_filters_from_slots(slots) if intent == "list_products" else {}
+
+    # 1) LLM이 R SQL 작성
+    parsed = _llm_write_read_sql(text or name, intent, slots, name=name)
+    if parsed:
+        if think is not None:
+            think.append(f"LLM SQL: {parsed['sql']}")
+    else:
+        parsed = _fallback_read_sql(intent, slots, name=name)
+        if think is not None:
+            think.append("LLM SQL 실패/거부 → 기본 SQL 사용")
+            think.append(f"요청 SQL: {parsed['sql']}")
+
+    columns = parsed["columns"]
+    sql_filters = parsed.get("filters") or {}
+    # slots + SQL WHERE 병합 (SQL 우선)
+    filters = {**slot_filters, **sql_filters}
+
+    # 2) 데이터 로드: 로컬이면 LLM SQL 실행, 어댑터면 목록+보정 후 컬럼 투영
+    rows, src, meta = [], "db", None
+    try:
+        a_rows, a_meta = adapter.list_products(filters if filters else None)
+        rows = [{
+            "id": p.get("id"),
+            "name": p.get("name") or "",
+            "price": int(p.get("price") or 0),
+            "stock": int(p.get("stock") or 0),
+            "category": p.get("category") or "",
+        } for p in a_rows]
+        src = "adapter"
+        meta = {**(a_meta or {}), "sql": parsed["sql"], "columns": columns}
+        if think is not None:
+            think.append(f"요청 쿼리: {meta.get('http')}")
+            if a_meta and a_meta.get("raw_count") is not None and a_meta.get("raw_count") != a_meta.get("count"):
+                think.append(
+                    f"어댑터 원본 {a_meta['raw_count']}건 → 조건 보정 후 {a_meta['count']}건"
+                )
+    except adapter.AdapterError:
+        try:
+            rows = _run_local_read_sql(db, parsed["sql"])
+            src = "db"
+            meta = {"http": "(local db)", "sql": parsed["sql"], "columns": columns, "filters": filters}
+            if think is not None:
+                think.append("요청 쿼리: (local db · LLM SQL 실행)")
+        except Exception as e:
+            # last resort: template local SQL
+            if think is not None:
+                think.append(f"LLM SQL 로컬 실행 실패: {e} → 기본 조회")
+            rows, src, meta = _catalog_source(db, filters=filters or None)
+            if meta is not None:
+                meta = {**meta, "sql": parsed["sql"], "columns": columns}
+
+    if "name" in (rows[0] if rows else {"name": ""}):
+        rows = sorted(rows, key=lambda r: r.get("name") or "")
+
+    display_cols = [c for c in columns if c not in ("visible",)]
+    if think is not None:
+        think.append(f"SELECT 컬럼: {', '.join(display_cols)}")
+
     if intent == "check_stock":
-        products = [_product_row(r) for r in rows]
-        hit = next((p for p in products if p["name"] == name), None)
+        products = _project_rows(rows, display_cols if display_cols else list(ALLOWED_READ_COLS))
+        hit = next((p for p in products if p.get("name") == name), None)
+        if not hit and name:
+            # full-row match then project
+            raw_hit = next((p for p in rows if p.get("name") == name), None)
+            if raw_hit:
+                hit = _project_rows([raw_hit], display_cols or ["id", "name", "price", "stock", "category"])[0]
         if not hit:
             return {
                 "ok": False,
@@ -359,20 +632,29 @@ def _do_read(db, intent: str, name: str = "", slots: Optional[dict] = None):
                 "message": f"'{name}' 상품을 찾지 못했습니다. 상품명을 확인해 주세요.",
                 "trace": {"branch": "agent-ask", "intent": intent, "source": src},
             }
-        msg = f"{hit['name']} 재고는 {hit['stock']}개입니다. 가격 {hit['price']:,}원."
+        stock = hit.get("stock")
+        price = hit.get("price")
+        msg = f"{hit.get('name', name)} 재고는 {stock}개입니다."
+        if price is not None:
+            msg += f" 가격 {int(price):,}원."
         return {
             "ok": True,
             "mode": "read",
             "intent": intent,
             "message": msg,
             "products": [hit],
+            "columns": display_cols,
             "catalog_source": src,
+            "query": meta,
             "trace": {"branch": "agent-read", "intent": intent, "source": src},
         }
+
+    products = _project_rows(rows, display_cols if display_cols else ["id", "name", "price", "stock", "category"])
+
     if intent == "inventory":
-        products = [_product_row(r) for r in rows]
-        low = [p for p in products if p["stock"] <= 5]
-        out = [p for p in products if p["stock"] == 0]
+        # inventory summary still uses stock when present
+        low = [p for p in products if int(p.get("stock") or 0) <= 5] if any("stock" in p for p in products) else []
+        out = [p for p in products if int(p.get("stock") or 0) == 0] if any("stock" in p for p in products) else []
         msg = (
             f"재고 현황입니다. 전체 {len(products)}개 · "
             f"부족 {len(low)}개 · 품절 {len(out)}개."
@@ -383,24 +665,31 @@ def _do_read(db, intent: str, name: str = "", slots: Optional[dict] = None):
             "intent": intent,
             "message": msg,
             "products": products,
+            "columns": display_cols,
             "low_stock": low,
             "out_of_stock": out,
             "catalog_source": src,
+            "query": meta,
             "trace": {"branch": "agent-read", "intent": intent, "source": src},
         }
-    products = _apply_list_filters([_product_row(r) for r in rows], slots)
-    filt = _filter_summary(slots)
+
+    filt = _filter_summary({**(slots or {}), **{k: filters[k] for k in filters}})
+    col_label = ", ".join(c for c in display_cols if c != "id")
     if filt:
         msg = f"{filt} 조건으로 상품 {len(products)}개를 가져왔습니다."
     else:
         msg = f"상품 {len(products)}개를 가져왔습니다."
+    if col_label and set(display_cols) - {"id"} != {"name", "price", "stock", "category"}:
+        msg += f" (표시: {col_label})"
     return {
         "ok": True,
         "mode": "read",
         "intent": intent,
         "message": msg,
         "products": products,
-        "filters": {k: slots.get(k) for k in ("min_price", "max_price", "category") if slots and slots.get(k)} if slots else {},
+        "columns": display_cols,
+        "filters": filters or {},
+        "query": meta,
         "catalog_source": src,
         "trace": {"branch": "agent-read", "intent": intent, "source": src},
     }
@@ -477,6 +766,10 @@ def _rule_slots(text: str, products) -> dict:
         "description": "",
         "min_price": 0,
         "max_price": 0,
+        "min_stock": 0,
+        "max_stock": None,
+        "stock_lt": 0,
+        "stock_gt": 0,
     }
 
     known = _match_product_name(text, products)
@@ -489,16 +782,39 @@ def _rule_slots(text: str, products) -> dict:
         text,
     ) or re.search(r"(\d[\d,]*)\s*원\s*보다\s*비", text)
     max_m = re.search(
-        r"(\d[\d,]*)\s*원\s*(?:이하|미만|보다\s*싸|보다\s*싼|까지)",
+        r"(\d[\d,]*)\s*원\s*(?:이하|보다\s*싸|보다\s*싼|까지)",
         text,
     ) or re.search(r"(\d[\d,]*)\s*원\s*보다\s*싸", text)
+    # 원 미만은 max_price 포함 경계로 두지 않고 — 가격도 미만이면 일단 max_price=N-1
+    max_ex = re.search(r"(\d[\d,]*)\s*원\s*미만", text)
     if min_m:
         out["min_price"] = int(min_m.group(1).replace(",", ""))
     if max_m:
         out["max_price"] = int(max_m.group(1).replace(",", ""))
+    if max_ex:
+        n = int(max_ex.group(1).replace(",", ""))
+        out["max_price"] = max(0, n - 1)
+
+    # 재고 필터: 재고가 10개 미만 / 재고 5개 이하 / 재고 3개 이상
+    stock_lt = re.search(r"재고(?:가|는|을|를)?\s*(\d+)\s*개?\s*(?:미만|보다\s*적)", text)
+    stock_lte = re.search(r"재고(?:가|는|을|를)?\s*(\d+)\s*개?\s*(?:이하|까지)", text)
+    stock_gte = re.search(r"재고(?:가|는|을|를)?\s*(\d+)\s*개?\s*(?:이상|부터)", text)
+    stock_gt = re.search(r"재고(?:가|는|을|를)?\s*(\d+)\s*개?\s*(?:초과|보다\s*많)", text)
+    if stock_lt:
+        out["stock_lt"] = int(stock_lt.group(1))
+    elif stock_lte:
+        out["max_stock"] = int(stock_lte.group(1))
+    if stock_gte:
+        out["min_stock"] = int(stock_gte.group(1))
+    if stock_gt:
+        out["stock_gt"] = int(stock_gt.group(1))
+
     # "비싼 상품만" without explicit bound — ignore; need a number
-    list_filter = bool(out["min_price"] or out["max_price"]) or any(
-        k in text for k in ("리스트", "목록", "보여줘", "보여 줘", "만 보여")
+    list_filter = bool(
+        out["min_price"] or out["max_price"] or out["min_stock"] or out["stock_lt"] or out["stock_gt"]
+        or out["max_stock"] is not None
+    ) or any(
+        k in text for k in ("리스트", "목록", "보여줘", "보여 줘", "만 보여", "알려줘", "이름만")
     )
 
     # rename pair: 윙스를 윙스팬으로 고쳐 — "가격을 20000원으로 변경"은 제외
@@ -555,20 +871,23 @@ def _rule_slots(text: str, products) -> dict:
         if price:
             out["price"] = int(price.group(1).replace(",", ""))
 
-    # stock absolute: 재고 10개 / 재고 3
+    # stock absolute (등록/수정): 재고 10개 — 목록 재고 필터가 있으면 절대재고로 쓰지 않음
     stock = re.search(r"재고\s*(\d+)\s*개?", text)
     # delta: 재고 +5 / 5개 더 / 2개 늘려 / 3개 줄여·빼
     # (더|늘|올 단독 검색은 '스플렌더' 같은 상품명에 오탐하므로 숫자+조사 패턴만 씀)
     delta_m = re.search(r"재고\s*([+-]\d+)", text)
     more = re.search(r"(\d+)\s*개?\s*(?:더|늘려|늘|올려)", text)
     less = re.search(r"(\d+)\s*개?\s*(?:빼|줄여|줄|내려)", text)
+    stock_filter_set = bool(
+        out["stock_lt"] or out["stock_gt"] or out["min_stock"] or out["max_stock"] is not None
+    )
     if delta_m:
         out["delta"] = int(delta_m.group(1))
     elif more:
         out["delta"] = int(more.group(1))
     elif less:
         out["delta"] = -int(less.group(1))
-    elif stock:
+    elif stock and not stock_filter_set:
         out["stock"] = int(stock.group(1))
 
     # 가격/재고만 말하는 후속 문장·필터 조회에서 앞단어를 상품명으로 오인하지 않음
@@ -684,6 +1003,14 @@ def _slot_summary(slots: dict) -> str:
         parts.append(f"min_price={slots['min_price']}")
     if slots.get("max_price"):
         parts.append(f"max_price={slots['max_price']}")
+    if slots.get("min_stock"):
+        parts.append(f"min_stock={slots['min_stock']}")
+    if slots.get("max_stock") is not None and slots.get("max_stock") != "":
+        parts.append(f"max_stock={slots['max_stock']}")
+    if slots.get("stock_lt"):
+        parts.append(f"stock_lt={slots['stock_lt']}")
+    if slots.get("stock_gt"):
+        parts.append(f"stock_gt={slots['stock_gt']}")
     if slots.get("stock"):
         parts.append(f"stock={slots['stock']}")
     if slots.get("delta"):
@@ -693,97 +1020,159 @@ def _slot_summary(slots: dict) -> str:
     return ", ".join(parts) if parts else "(비어 있음)"
 
 
+def _empty_slots():
+    return {
+        "name": "",
+        "new_name": "",
+        "price": 0,
+        "stock": 0,
+        "delta": 0,
+        "category": "",
+        "description": "",
+        "min_price": 0,
+        "max_price": 0,
+        "min_stock": 0,
+        "max_stock": None,
+        "stock_lt": 0,
+        "stock_gt": 0,
+    }
+
+
+def _merge_llm_slots(text: str, products, out: dict, rule_slots: dict, think: list) -> dict:
+    """LLM 슬롯을 우선하고, 비어 있는 숫자·이름·rename만 규칙 슬롯으로 보완."""
+    merged = {**_empty_slots(), **{k: v for k, v in (rule_slots or {}).items() if v not in ("", None)}}
+    # LLM overrides / fills
+    for k, v in (out or {}).items():
+        if k == "intent":
+            continue
+        if v in ("", 0, None):
+            continue
+        if k == "name":
+            cleaned = _clean_product_name(str(v))
+            if not cleaned or cleaned.isdigit() or len(cleaned) > 40:
+                think.append(f"LLM name 폐기(상품명 아님): {v}")
+                continue
+            merged["name"] = cleaned
+            continue
+        if k == "category" and "카테고리" not in text and not any(
+            c in text for c in ("가족", "전략", "협력", "모험", "경영")
+        ):
+            think.append(f"LLM category 폐기(미언급): {v}")
+            continue
+        if k == "description" and "설명" not in text:
+            think.append("LLM description 폐기(미언급)")
+            continue
+        if k == "price" and (
+            merged.get("min_price") or merged.get("max_price")
+            or out.get("min_price") or out.get("max_price")
+        ):
+            # 조회 필터가 있으면 등록용 price로 쓰지 않음 — LLM min/max를 아래에서 반영
+            if not (out.get("min_price") or out.get("max_price")):
+                think.append("LLM price 무시(목록 필터 구간 사용)")
+                continue
+        if k == "stock" and (
+            merged.get("stock_lt") or merged.get("stock_gt")
+            or merged.get("min_stock") or merged.get("max_stock") is not None
+            or out.get("stock_lt") or out.get("stock_gt")
+            or out.get("min_stock") or out.get("max_stock")
+        ):
+            if not (
+                out.get("stock_lt") or out.get("stock_gt")
+                or out.get("min_stock") or out.get("max_stock")
+            ):
+                think.append("LLM stock 무시(목록 재고 필터 사용)")
+                continue
+        merged[k] = v
+
+    # 규칙 슬롯으로 빈 구멍만 채움 (intent는 절대 규칙으로 덮지 않음)
+    for k, v in (rule_slots or {}).items():
+        if v in ("", 0, None):
+            continue
+        if k == "max_stock" and merged.get("max_stock") is None:
+            merged["max_stock"] = v
+            continue
+        if not merged.get(k):
+            merged[k] = v
+
+    if merged.get("name"):
+        if str(merged["name"]).isdigit():
+            merged["name"] = ""
+        else:
+            hit = _match_product_name(merged["name"], products) or _match_product_name(text, products)
+            if hit and hit != merged.get("name"):
+                think.append(f"상품명 카탈로그 매칭: {merged.get('name')} → {hit}")
+                merged["name"] = hit
+            elif hit:
+                merged["name"] = hit
+    elif rule_slots.get("name"):
+        merged["name"] = rule_slots["name"]
+
+    if rule_slots.get("new_name") and not merged.get("new_name"):
+        merged["new_name"] = rule_slots["new_name"]
+    return merged
+
+
 def _extract(db, text: str):
-    """Returns intent, slots, source, think steps."""
+    """Returns intent, slots, source, think steps.
+
+    LLM-first: 문구 분석·CRUD/intent 판단은 LLM이 담당.
+    규칙 인텐트(_rule_intent) 우선 경로는 비활성(주석). LLM 실패 시에만 폴백.
+    """
     think = [f"입력: {text}"]
-    products, catalog_src = _catalog_source(db)
+    products, catalog_src, _meta = _catalog_source(db)
     think.append(
         f"{'어댑터' if catalog_src == 'adapter' else '로컬 DB'} 상품 {len(products)}개 로드"
     )
 
-    ruled = _rule_intent(text, products)
-    slots = _rule_slots(text, products)
-    think.append(
-        f"규칙 분류: {ruled or '없음'} · 슬롯 {_slot_summary(slots)}"
-    )
+    # --- 규칙 인텐트 우선 경로 (비활성) ---
+    # ruled = _rule_intent(text, products)
+    # slots = _rule_slots(text, products)
+    # think.append(f"규칙 분류: {ruled or '없음'} · 슬롯 {_slot_summary(slots)}")
+    # if ruled in ("list_products", "inventory"):
+    #     think.append("조회 인텐트 → LLM 생략, 즉시 읽기 분기")
+    #     return ruled, slots, "rule", think
+    # if ruled in WRITE_INTENTS or ruled == "check_stock":
+    #     args = _write_args(ruled, slots, "") if ruled in WRITE_INTENTS else {"name": slots.get("name", "")}
+    #     if not _needs_slots(ruled, args):
+    #         think.append(f"슬롯 충분 → LLM 생략, {ruled} 확정")
+    #         return ruled, slots, "rule", think
 
-    # Clear read list/inventory: no LLM
-    if ruled in ("list_products", "inventory"):
-        think.append("조회 인텐트 → LLM 생략, 즉시 읽기 분기")
-        return ruled, slots, "rule", think
-
-    # Complete rule path (slots enough): skip LLM
-    if ruled in WRITE_INTENTS or ruled == "check_stock":
-        args = _write_args(ruled, slots, "") if ruled in WRITE_INTENTS else {"name": slots.get("name", "")}
-        if not _needs_slots(ruled, args):
-            think.append(f"슬롯 충분 → LLM 생략, {ruled} 확정")
-            return ruled, slots, "rule", think
-        think.append(f"규칙 인텐트={ruled} 이지만 슬롯 부족 → LLM 보완 시도")
-
-    elif ruled is None:
-        think.append("규칙 미매칭 → LLM 분류 시도")
+    rule_slots = _rule_slots(text, products)  # 숫자·rename 보완용 (intent 결정에는 미사용)
+    think.append(f"LLM 우선 분류 (CRUD 판단) · 규칙 슬롯 보조 {_slot_summary(rule_slots)}")
 
     out = chat_json(SYSTEM, text, INTENT_SCHEMA)
     if out and out.get("intent") in ALL_INTENTS:
+        intent = out["intent"]
+        crud = (
+            "R" if intent in READ_INTENTS
+            else "C" if intent == "register_product"
+            else "D" if intent == "hide_product"
+            else "U" if intent in ("update_product", "adjust_stock")
+            else "?"
+        )
         think.append(
-            f"LLM 결과: intent={out.get('intent')} · "
+            f"LLM CRUD={crud} · intent={intent} · "
             f"name={out.get('name') or '-'} · price={out.get('price') or 0} · "
             f"min_price={out.get('min_price') or 0} · max_price={out.get('max_price') or 0} · "
+            f"min_stock={out.get('min_stock') or 0} · max_stock={out.get('max_stock') or 0} · "
+            f"stock_lt={out.get('stock_lt') or 0} · stock_gt={out.get('stock_gt') or 0} · "
             f"stock={out.get('stock') or 0} · delta={out.get('delta') or 0}"
         )
-        intent = ruled if ruled else out["intent"]
-        if ruled:
-            think.append(f"최종 인텐트는 규칙 우선: {intent}")
-        merged = {**slots}
-        for k, v in out.items():
-            if k == "intent":
-                continue
-            if v in ("", 0, None):
-                continue
-            if k == "name":
-                cleaned = _clean_product_name(str(v))
-                if not cleaned or cleaned.isdigit() or len(cleaned) > 40:
-                    think.append(f"LLM name 폐기(상품명 아님): {v}")
-                    continue
-                if slots.get("name"):
-                    think.append(f"LLM name 무시(규칙/DB name 유지): {slots['name']}")
-                    continue
-                merged["name"] = cleaned
-                continue
-            if k == "category" and "카테고리" not in text and not any(
-                c in text for c in ("가족", "전략", "협력", "모험", "경영")
-            ):
-                think.append(f"LLM category 폐기(미언급): {v}")
-                continue
-            if k == "description" and "설명" not in text:
-                think.append("LLM description 폐기(미언급)")
-                continue
-            if k == "price" and (slots.get("min_price") or slots.get("max_price")):
-                think.append("LLM price 무시(목록 필터 구간 사용)")
-                continue
-            merged[k] = v
-        if not merged.get("name") and slots.get("name"):
-            merged["name"] = slots["name"]
-        if merged.get("name"):
-            if str(merged["name"]).isdigit():
-                merged["name"] = ""
-            else:
-                hit = _match_product_name(merged["name"], products) or _match_product_name(text, products)
-                if hit and hit != merged.get("name"):
-                    think.append(f"상품명 DB 매칭: {merged.get('name')} → {hit}")
-                    merged["name"] = hit
-                elif hit:
-                    merged["name"] = hit
+        merged = _merge_llm_slots(text, products, out, rule_slots, think)
         think.append(f"병합 슬롯: {_slot_summary(merged)}")
-        source = "rule+llm" if ruled else "llm"
-        return intent, merged, source, think
+        if intent in READ_INTENTS:
+            think.append("R(조회) → 승인 없이 즉시 실행")
+        elif intent in WRITE_INTENTS:
+            think.append("C/U/D → 처리안 생성 후 사용자 승인 필요")
+        return intent, merged, "llm", think
 
-    think.append("LLM 응답 없음/실패")
+    think.append("LLM 응답 없음/실패 → 규칙 인텐트 폴백")
+    ruled = _rule_intent(text, products)
     if ruled:
-        think.append(f"규칙 인텐트로 진행: {ruled}")
-        return ruled, slots, "rule", think
+        think.append(f"규칙 폴백 인텐트: {ruled} · 슬롯 {_slot_summary(rule_slots)}")
+        return ruled, rule_slots, "rule-fallback", think
     think.append("unknown으로 분류")
-    return "unknown", slots, "fallback", think
+    return "unknown", rule_slots, "fallback", think
 
 
 def _with_meta(result: dict, source: str, think: list, branch: str, intent: str, decision: str):
@@ -831,14 +1220,14 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
             "args": args,
             "plan_id": plan["id"],
             "risk_level": plan["risk_level"],
-            "message": "요청한 항목의 변경안입니다. 승인하면 반영됩니다.",
+            "message": "C/U/D 변경안입니다. 승인해야 샵 DB에 반영됩니다. 거절하면 반영되지 않습니다.",
             "diff": diff,
         },
         source,
         think,
         "agent-write",
         intent,
-        f"write/{intent} → 승인 대기 (risk={plan['risk_level']})",
+        f"write/{intent} → 사용자 승인 대기 (risk={plan['risk_level']})",
     )
 
 
@@ -891,7 +1280,7 @@ def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None):
                     intent,
                     "ask — check_stock에 상품명 필요",
                 )
-            result = _do_read(db, intent, name)
+            result = _do_read(db, intent, name, think=think, text=text)
             cat = result.get("catalog_source") or "db"
             result["pending"] = None
             return _with_meta(
@@ -906,9 +1295,10 @@ def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None):
                     else "ask — 상품 미발견"
                 ),
             )
-        if intent == "list_products" and (out.get("min_price") or out.get("max_price") or out.get("category")):
-            think.append(f"목록 필터 적용: {_filter_summary(out)}")
-        result = _do_read(db, intent, slots=out)
+        filt = _filter_summary(out)
+        if intent == "list_products" and filt:
+            think.append(f"목록 필터: {filt}")
+        result = _do_read(db, intent, slots=out, think=think, text=text)
         result["pending"] = None
         cat = result.get("catalog_source") or "db"
         return _with_meta(
