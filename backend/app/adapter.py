@@ -1,9 +1,9 @@
 """Shop adapter client. Agent tools execute through the shop's adapter API,
 never by touching the shop DB directly. Default target: 한판 즐겨봐.
 
-List reads send filter query params so the shop can apply SQL server-side.
-Until the shop honors those params, the client also applies the same filters
-locally (same predicates as the requested SQL).
+List reads send filter/column query params so the shop can assemble SQL.
+Until the shop honors those params, the client applies the same predicates
+locally after fetch.
 """
 import json, os, urllib.request, urllib.error, urllib.parse
 
@@ -11,13 +11,31 @@ BASE = os.environ.get("SHOP_ADAPTER_URL", "https://shop.hyeheaglab.com").rstrip(
 
 class AdapterError(Exception): pass
 
-# Query params the shop adapter should map to SQL WHERE clauses.
+# Query params the shop adapter should map to SQL WHERE / SELECT.
 LIST_FILTER_KEYS = (
     "min_price", "max_price",
     "min_stock", "max_stock",
     "stock_lt", "stock_gt",
     "category",
+    "name_eq", "name_like",
 )
+LIST_COLUMN_KEYS = ("id", "name", "price", "stock", "category")
+
+
+def normalize_columns(columns=None) -> list:
+    """Whitelist projection columns. Empty → all standard cols."""
+    if not columns:
+        return list(LIST_COLUMN_KEYS)
+    if isinstance(columns, str):
+        raw = [c.strip() for c in columns.split(",") if c.strip()]
+    else:
+        raw = [str(c).strip() for c in columns if str(c).strip()]
+    out = []
+    for c in raw:
+        c = c.lower()
+        if c in LIST_COLUMN_KEYS and c not in out:
+            out.append(c)
+    return out or list(LIST_COLUMN_KEYS)
 
 
 def normalize_filters(filters=None) -> dict:
@@ -29,7 +47,7 @@ def normalize_filters(filters=None) -> dict:
         if k not in filters:
             continue
         v = filters[k]
-        if k == "category":
+        if k in ("category", "name_eq", "name_like"):
             s = str(v or "").strip()
             if s:
                 out[k] = s
@@ -37,15 +55,21 @@ def normalize_filters(filters=None) -> dict:
         if v in (None, ""):
             continue
         try:
-            out[k] = int(v)
+            n = int(v)
         except (TypeError, ValueError):
             continue
+        # 0 = unset in LLM/slots (품절은 stock_lt=1 등으로 표현)
+        if n == 0:
+            continue
+        out[k] = n
     return out
 
 
-def product_list_sql(filters=None) -> str:
-    """SQL the shop (or local fallback) should run for a filtered product list."""
+def product_list_sql(filters=None, columns=None) -> str:
+    """Reference SQL the shop should assemble from filters/columns."""
     f = normalize_filters(filters)
+    cols = normalize_columns(columns)
+    select = ", ".join(cols)
     where = ["COALESCE(visible, 1) = 1"]
     if "min_price" in f:
         where.append(f"price >= {int(f['min_price'])}")
@@ -62,18 +86,29 @@ def product_list_sql(filters=None) -> str:
     if "category" in f:
         cat = str(f["category"]).replace("'", "''")
         where.append(f"category = '{cat}'")
+    if "name_eq" in f:
+        nm = str(f["name_eq"]).replace("'", "''")
+        where.append(f"name = '{nm}'")
+    if "name_like" in f:
+        nm = str(f["name_like"]).replace("'", "''")
+        where.append(f"name LIKE '%{nm}%'")
     return (
-        "SELECT id, name, price, stock, category FROM product WHERE "
+        f"SELECT {select} FROM product WHERE "
         + " AND ".join(where)
         + " ORDER BY name"
     )
 
 
-def product_list_path(filters=None) -> str:
+def product_list_path(filters=None, columns=None) -> str:
     f = normalize_filters(filters)
-    if not f:
+    cols = normalize_columns(columns)
+    params = {k: f[k] for k in LIST_FILTER_KEYS if k in f}
+    # only send columns when not the full default set
+    if cols != list(LIST_COLUMN_KEYS):
+        params["columns"] = ",".join(cols)
+    if not params:
         return "/adapter/products"
-    qs = urllib.parse.urlencode({k: f[k] for k in LIST_FILTER_KEYS if k in f})
+    qs = urllib.parse.urlencode(params)
     return f"/adapter/products?{qs}"
 
 
@@ -95,12 +130,24 @@ def _apply_filters_rows(rows: list, filters=None) -> list:
         out = [p for p in out if int(p.get("stock") or 0) > int(f["stock_gt"])]
     if "category" in f:
         out = [p for p in out if (p.get("category") or "") == f["category"]]
+    if "name_eq" in f:
+        target = f["name_eq"]
+        out = [p for p in out if (p.get("name") or "") == target]
+    if "name_like" in f:
+        needle = f["name_like"].lower()
+        out = [p for p in out if needle in (p.get("name") or "").lower()]
     return out
 
 
-def local_product_sql(filters=None) -> str:
+def local_product_sql(filters=None, columns=None) -> str:
     """Local stamp_desk.db has no visible column."""
     f = normalize_filters(filters)
+    cols = normalize_columns(columns)
+    # local always needs id for UI even if projecting
+    select_cols = list(cols)
+    if "id" not in select_cols:
+        select_cols = ["id"] + select_cols
+    select = ", ".join(select_cols)
     where = ["1=1"]
     if "min_price" in f:
         where.append(f"price >= {int(f['min_price'])}")
@@ -117,8 +164,14 @@ def local_product_sql(filters=None) -> str:
     if "category" in f:
         cat = str(f["category"]).replace("'", "''")
         where.append(f"category = '{cat}'")
+    if "name_eq" in f:
+        nm = str(f["name_eq"]).replace("'", "''")
+        where.append(f"name = '{nm}'")
+    if "name_like" in f:
+        nm = str(f["name_like"]).replace("'", "''")
+        where.append(f"name LIKE '%{nm}%'")
     return (
-        "SELECT id, name, price, stock, category FROM product WHERE "
+        f"SELECT {select} FROM product WHERE "
         + " AND ".join(where)
         + " ORDER BY name"
     )
@@ -136,14 +189,15 @@ def _call(method, path, body=None):
     except Exception as e:
         raise AdapterError(f"adapter unreachable: {e}")
 
-def list_products(filters=None):
-    """Live shop catalog via GET /adapter/products[?filters].
+def list_products(filters=None, columns=None):
+    """Live shop catalog via GET /adapter/products[?filters&columns].
 
-    Returns (rows, meta) where meta includes http path and requested SQL.
+    Returns (rows, meta) where meta includes http path and reference SQL.
     """
     f = normalize_filters(filters)
-    path = product_list_path(f)
-    sql = product_list_sql(f)
+    cols = normalize_columns(columns)
+    path = product_list_path(f, cols)
+    sql = product_list_sql(f, cols)
     rows = _call("GET", path)
     if not isinstance(rows, list):
         raise AdapterError("adapter products: expected list")
@@ -153,6 +207,7 @@ def list_products(filters=None):
         "http": f"GET {path}",
         "sql": sql,
         "filters": f,
+        "columns": cols,
         "raw_count": len(rows),
         "count": len(filtered),
     }

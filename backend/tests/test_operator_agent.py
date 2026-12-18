@@ -7,48 +7,56 @@ from app.seed import seed
 from app import operator_agent
 
 def _llm_from_rules(db):
-    """Deterministic LLM stand-in: rules for intent; template SQL for R."""
+    """Deterministic LLM stand-in: rules for intent; filters/columns for R spec."""
     def fake(system, user, schema, timeout=None):
         props = (schema or {}).get("properties") or {}
-        # R SQL writer
-        if "sql" in props and "intent" not in props:
-            # user blob contains "사용자 요청: ..."
+        # R filters/columns writer
+        if "columns" in props and "sql_preview" in props:
             req = user
             if "사용자 요청:" in user:
                 req = user.split("사용자 요청:", 1)[1].strip()
             products = operator_agent._known_products(db)
             slots = operator_agent._rule_slots(req, products)
-            if slots.get("stock_lt"):
-                sql = (
-                    "SELECT id, name, stock FROM product "
-                    f"WHERE COALESCE(visible, 1) = 1 AND stock < {int(slots['stock_lt'])} "
-                    "ORDER BY name"
-                )
-            elif slots.get("min_price"):
-                sql = (
-                    "SELECT id, name, price, stock, category FROM product "
-                    f"WHERE COALESCE(visible, 1) = 1 AND price >= {int(slots['min_price'])} "
-                    "ORDER BY name"
-                )
-            elif "재고" in req and "상품명" in req and "만" in req:
-                sql = (
-                    "SELECT id, name, stock FROM product "
-                    "WHERE COALESCE(visible, 1) = 1 ORDER BY name"
-                )
-            elif "이름만" in req:
-                sql = (
-                    "SELECT id, name FROM product "
-                    "WHERE COALESCE(visible, 1) = 1 ORDER BY name"
-                )
-            else:
-                sql = (
-                    "SELECT id, name, price, stock, category FROM product "
-                    "WHERE COALESCE(visible, 1) = 1 ORDER BY name"
-                )
-            return {"sql": sql}
+            name_eq = ""
+            name_like = ""
+            if "상품명인" in req or "이름이" in req:
+                name_eq = slots.get("name") or ""
+                if not name_eq:
+                    for p in products:
+                        if p["name"] in req:
+                            name_eq = p["name"]
+                            break
+            stock_lt = int(slots.get("stock_lt") or 0)
+            min_price = int(slots.get("min_price") or 0)
+            columns = "id,name,price,stock,category"
+            if stock_lt or ("재고" in req and "상품명" in req and "만" in req):
+                columns = "id,name,stock"
+            elif "이름만" in req and "재고" not in req:
+                columns = "id,name"
+            filters = {}
+            if name_eq:
+                filters["name_eq"] = name_eq
+            if stock_lt:
+                filters["stock_lt"] = stock_lt
+            if min_price:
+                filters["min_price"] = min_price
+            from app import adapter as ad
+            sql = ad.product_list_sql(filters, columns)
+            return {
+                "columns": columns,
+                "name_eq": name_eq,
+                "name_like": name_like,
+                "min_price": min_price,
+                "max_price": 0,
+                "min_stock": 0,
+                "max_stock": 0,
+                "stock_lt": stock_lt,
+                "stock_gt": 0,
+                "category": "",
+                "sql_preview": sql,
+            }
 
         products = operator_agent._known_products(db)
-        # intent classifier: first line may be raw text
         text = user
         ruled = operator_agent._rule_intent(text, products)
         slots = operator_agent._rule_slots(text, products)
@@ -110,8 +118,9 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertTrue(all(p["price"] >= 50000 for p in r["products"]))
         self.assertNotIn("캐스캐디아", [p["name"] for p in r["products"]])
         self.assertIn("50,000원 이상", r["message"])
-        self.assertTrue(any("LLM SQL:" in s or "요청 SQL:" in s for s in r["think"]))
+        self.assertTrue(any("참고 SQL:" in s or "어댑터 요청:" in s for s in r["think"]))
         self.assertTrue(any("price >=" in s for s in r["think"]))
+        self.assertEqual(r["filters"].get("min_price"), 50000)
 
     def test_list_products_stock_lt_filter(self):
         with self._offline():
@@ -122,8 +131,8 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertTrue(r["products"])
         self.assertTrue(all(int(p.get("stock") or 0) < 10 for p in r["products"]))
         self.assertEqual(r["filters"].get("stock_lt"), 10)
-        self.assertTrue(any("LLM SQL:" in s for s in r["think"]))
-        self.assertTrue(any("stock < 10" in s for s in r["think"]))
+        self.assertTrue(any("filters:" in s for s in r["think"]))
+        self.assertTrue(any("참고 SQL:" in s for s in r["think"]))
         self.assertIn("name", r.get("columns") or [])
         self.assertIn("stock", r.get("columns") or [])
 
@@ -132,7 +141,7 @@ class OperatorAgentTest(unittest.TestCase):
             r = operator_agent.handle(self.db, "재고와 상품명만 보여줘")
         self.assertTrue(r["ok"])
         self.assertEqual(r["intent"], "list_products")
-        self.assertTrue(any("LLM SQL:" in s for s in r["think"]))
+        self.assertTrue(any("columns:" in s for s in r["think"]))
         cols = [c for c in (r.get("columns") or []) if c != "id"]
         self.assertEqual(set(cols), {"name", "stock"})
         for p in r["products"]:
@@ -140,6 +149,16 @@ class OperatorAgentTest(unittest.TestCase):
             self.assertIn("stock", p)
             self.assertNotIn("price", p)
             self.assertNotIn("category", p)
+
+    def test_list_products_name_eq_filter(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "캐스캐디아가 상품명인 목록을 가져와줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_products")
+        self.assertEqual(r["filters"].get("name_eq"), "캐스캐디아")
+        self.assertTrue(r["products"])
+        self.assertTrue(all(p.get("name") == "캐스캐디아" for p in r["products"]))
+        self.assertTrue(any("name_eq" in s or "상품명=캐스캐디아" in s for s in r["think"]))
 
     def test_inventory_is_read_branch(self):
         with self._offline():

@@ -69,34 +69,47 @@ SYSTEM = (
     "조회(R)는 상품명이 필요 없을 수 있다. check_stock·C/U/D는 상품명이 필요하다."
 )
 
-# R 전용: intent 확정 후 LLM이 SELECT SQL을 직접 작성
-READ_SQL_SCHEMA = {
+# R 전용: intent 확정 후 LLM이 filters/columns 스펙을 채움 (SQL은 참고용)
+READ_SPEC_SCHEMA = {
     "type": "object",
-    "properties": {"sql": {"type": "string"}},
-    "required": ["sql"],
+    "properties": {
+        "columns": {"type": "string"},
+        "name_eq": {"type": "string"},
+        "name_like": {"type": "string"},
+        "min_price": {"type": "integer"},
+        "max_price": {"type": "integer"},
+        "min_stock": {"type": "integer"},
+        "max_stock": {"type": "integer"},
+        "stock_lt": {"type": "integer"},
+        "stock_gt": {"type": "integer"},
+        "category": {"type": "string"},
+        "sql_preview": {"type": "string"},
+    },
+    "required": [
+        "columns", "name_eq", "name_like",
+        "min_price", "max_price", "min_stock", "max_stock",
+        "stock_lt", "stock_gt", "category", "sql_preview",
+    ],
     "additionalProperties": False,
 }
 
-READ_SQL_SYSTEM = (
-    "너는 쇼핑몰 product 테이블용 읽기 SQL만 작성한다. SELECT 한 문장만 출력한다.\n"
-    "허용 컬럼: id, name, price, stock, category, visible\n"
-    "규칙:\n"
-    "- SELECT만. INSERT/UPDATE/DELETE/DROP/JOIN/UNION/서브쿼리/다른 테이블 금지.\n"
-    "- FROM product 만 사용.\n"
-    "- 사용자가 특정 항목만 보여 달라고 하면 SELECT에 그 컬럼만 넣는다. "
-    "행 식별을 위해 id는 가능하면 함께 넣는다.\n"
-    "  예: '재고와 상품명만 보여줘' → "
-    "SELECT id, name, stock FROM product WHERE COALESCE(visible, 1) = 1 ORDER BY name\n"
-    "- 가격/재고 조건이 있으면 WHERE에 반영한다.\n"
-    "- 특정 상품 재고 확인이면 name 조건으로 한 행만.\n"
-    "- 세미콜론 없이 한 줄로."
+READ_SPEC_SYSTEM = (
+    "너는 쇼핑몰 상품 조회 스펙 작성기다. SQL을 실행하지 말고 filters/columns만 채운다.\n"
+    "이 스펙은 어댑터 GET /adapter/products 쿼리로 전달된다.\n"
+    "columns: 보여줄 컬럼을 콤마로. 허용=id,name,price,stock,category. "
+    "사용자가 일부만 원하면 그것만(가능하면 id 포함). 전체면 "
+    "'id,name,price,stock,category'.\n"
+    "filters:\n"
+    "- name_eq: 상품명 완전 일치 (예: '윙스팬이 상품명인')\n"
+    "- name_like: 상품명 부분 일치\n"
+    "- min_price/max_price, min_stock/max_stock, stock_lt/stock_gt, category\n"
+    "없으면 문자열은 '', 숫자는 0.\n"
+    "sql_preview: 참고용 SELECT 한 줄(실행되지 않음). 스펙과 맞게 적어라.\n"
+    "예: '재고와 상품명만' → columns='id,name,stock'\n"
+    "예: '윙스팬이 상품명인 목록' → name_eq='윙스팬', columns 전체 또는 id,name,..."
 )
 
-ALLOWED_READ_COLS = ("id", "name", "price", "stock", "category", "visible")
-_FORBIDDEN_SQL = re.compile(
-    r"(?is)\b(INSERT|UPDATE|DELETE|DROP|ALTER|ATTACH|DETACH|PRAGMA|UNION|JOIN|REPLACE|"
-    r"CREATE|TRUNCATE|EXEC|EXECUTE|INTO)\b|;|--|/\*"
-)
+ALLOWED_READ_COLS = ("id", "name", "price", "stock", "category")
 
 NOISE_NAMES = {
     "새로운", "상품", "신규", "신상", "이거", "저거", "그거", "게임", "이름", "가격", "재고",
@@ -409,9 +422,19 @@ def _list_filters_from_slots(slots: Optional[dict] = None) -> dict:
     return f
 
 
-def _filter_summary(slots: Optional[dict] = None) -> str:
-    f = _list_filters_from_slots(slots)
+def _filter_summary(filters: Optional[dict] = None) -> str:
+    f = adapter.normalize_filters(filters) if filters else {}
+    # also accept slot-shaped dicts
+    if not f and filters:
+        f = _list_filters_from_slots(filters)
+        f = {**f, **adapter.normalize_filters({
+            k: filters.get(k) for k in ("name_eq", "name_like") if filters.get(k)
+        })}
     parts = []
+    if f.get("name_eq"):
+        parts.append(f"상품명={f['name_eq']}")
+    if f.get("name_like"):
+        parts.append(f"상품명~{f['name_like']}")
     if "min_price" in f:
         parts.append(f"{f['min_price']:,}원 이상")
     if "max_price" in f:
@@ -429,82 +452,49 @@ def _filter_summary(slots: Optional[dict] = None) -> str:
     return " · ".join(parts)
 
 
-def _parse_select_columns(sql: str) -> list:
-    m = re.search(r"(?is)^\s*SELECT\s+(.*?)\s+FROM\s+", sql)
-    if not m:
-        return []
-    cols = []
-    for part in m.group(1).split(","):
-        tok = part.strip()
-        if not tok or tok == "*":
-            return list(ALLOWED_READ_COLS)
-        # name AS n / table.name
-        tok = re.sub(r"(?i)\s+AS\s+\w+$", "", tok).strip()
-        tok = tok.split(".")[-1].strip().strip("`\"[]")
-        if tok.lower() in ALLOWED_READ_COLS:
-            cols.append(tok.lower())
-    return cols
+def _normalize_read_spec(out: Optional[dict], intent: str, slots: Optional[dict], name: str = "") -> dict:
+    """LLM 스펙 → 검증된 filters/columns (+ 참고 SQL)."""
+    slots = slots or {}
+    slot_filters = _list_filters_from_slots(slots) if intent in ("list_products", "inventory", "check_stock") else {}
+    filters = dict(slot_filters)
 
+    if out:
+        for k in ("min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt"):
+            v = out.get(k)
+            if v in (None, "", 0, "0"):
+                continue
+            try:
+                filters[k] = int(v)
+            except (TypeError, ValueError):
+                continue
+        for k in ("name_eq", "name_like", "category"):
+            s = str(out.get(k) or "").strip()
+            if s:
+                filters[k] = s
+        columns = adapter.normalize_columns(out.get("columns") or "")
+        sql_preview = str(out.get("sql_preview") or "").strip()
+    else:
+        columns = list(ALLOWED_READ_COLS)
+        sql_preview = ""
 
-def _filters_from_sql(sql: str) -> dict:
-    """Best-effort WHERE → adapter filter dict."""
-    f = {}
-    if m := re.search(r"(?i)\bprice\s*>=\s*(\d+)", sql):
-        f["min_price"] = int(m.group(1))
-    if m := re.search(r"(?i)\bprice\s*<=\s*(\d+)", sql):
-        f["max_price"] = int(m.group(1))
-    if m := re.search(r"(?i)\bstock\s*>=\s*(\d+)", sql):
-        f["min_stock"] = int(m.group(1))
-    if m := re.search(r"(?i)\bstock\s*<=\s*(\d+)", sql):
-        f["max_stock"] = int(m.group(1))
-    if m := re.search(r"(?i)\bstock\s*<\s*(\d+)", sql):
-        f["stock_lt"] = int(m.group(1))
-    if m := re.search(r"(?i)\bstock\s*>\s*(\d+)", sql):
-        f["stock_gt"] = int(m.group(1))
-    if m := re.search(r"(?i)\bcategory\s*=\s*'([^']+)'", sql):
-        f["category"] = m.group(1)
-    return f
+    # check_stock은 상품명 힌트를 name_eq로 보완
+    hint = (name or slots.get("name") or "").strip()
+    if intent == "check_stock" and hint and "name_eq" not in filters and "name_like" not in filters:
+        filters["name_eq"] = hint
 
-
-def _validate_read_sql(sql: str) -> Optional[dict]:
-    """Return {sql, columns} or None if unsafe / invalid."""
-    if not sql or not isinstance(sql, str):
-        return None
-    s = sql.strip().rstrip(";").strip()
-    if not re.match(r"(?is)^SELECT\s+", s):
-        return None
-    if _FORBIDDEN_SQL.search(s):
-        return None
-    if not re.search(r"(?is)\bFROM\s+product\b", s):
-        return None
-    cols = _parse_select_columns(s)
-    if not cols:
-        return None
-    unknown = [c for c in cols if c not in ALLOWED_READ_COLS]
-    if unknown:
-        return None
-    return {"sql": s, "columns": cols, "filters": _filters_from_sql(s)}
-
-
-def _fallback_read_sql(intent: str, slots: Optional[dict], name: str = "") -> dict:
-    filters = _list_filters_from_slots(slots) if intent == "list_products" else {}
-    if intent == "check_stock" and name:
-        nm = name.replace("'", "''")
-        sql = (
-            "SELECT id, name, price, stock, category FROM product "
-            f"WHERE COALESCE(visible, 1) = 1 AND name = '{nm}'"
-        )
-        return {"sql": sql, "columns": ["id", "name", "price", "stock", "category"], "filters": {}}
-    sql = adapter.product_list_sql(filters)
+    filters = adapter.normalize_filters(filters)
+    columns = adapter.normalize_columns(columns)
+    ref_sql = adapter.product_list_sql(filters, columns)
     return {
-        "sql": sql,
-        "columns": ["id", "name", "price", "stock", "category"],
         "filters": filters,
+        "columns": columns,
+        "sql_preview": sql_preview or ref_sql,
+        "sql_ref": ref_sql,
     }
 
 
-def _llm_write_read_sql(text: str, intent: str, slots: Optional[dict], name: str = "") -> Optional[dict]:
-    """LLM이 R용 SELECT SQL을 작성 → 검증."""
+def _llm_read_spec(text: str, intent: str, slots: Optional[dict], name: str = "") -> Optional[dict]:
+    """LLM이 R용 filters/columns(+참고 SQL) 작성."""
     slot_bits = _slot_summary(slots or {})
     user = (
         f"intent: {intent}\n"
@@ -512,10 +502,7 @@ def _llm_write_read_sql(text: str, intent: str, slots: Optional[dict], name: str
         f"슬롯: {slot_bits}\n"
         f"사용자 요청: {text}"
     )
-    out = chat_json(READ_SQL_SYSTEM, user, READ_SQL_SCHEMA)
-    if not out or not out.get("sql"):
-        return None
-    return _validate_read_sql(str(out["sql"]))
+    return chat_json(READ_SPEC_SYSTEM, user, READ_SPEC_SCHEMA)
 
 
 def _project_rows(rows: list, columns: list) -> list:
@@ -527,26 +514,16 @@ def _project_rows(rows: list, columns: list) -> list:
     for r in rows:
         item = {}
         for c in show:
-            if c == "visible":
-                continue
             if c in r:
                 item[c] = r[c]
             elif c == "id":
                 item["id"] = r.get("id") or r.get("name") or ""
-        # ensure name/stock types when present
         if "price" in item and item["price"] is not None:
             item["price"] = int(item["price"])
         if "stock" in item and item["stock"] is not None:
             item["stock"] = int(item["stock"])
         out.append(item)
     return out
-
-
-def _run_local_read_sql(db, sql: str) -> list:
-    """Adapt shop-oriented SQL to local stamp_desk.db (no visible column)."""
-    local = re.sub(r"(?i)COALESCE\s*\(\s*visible\s*,\s*1\s*\)\s*=\s*1", "1=1", sql)
-    local = re.sub(r"(?i)\bvisible\b", "1", local)
-    return db.all(local)
 
 
 def _do_read(
@@ -557,28 +534,41 @@ def _do_read(
     think: Optional[list] = None,
     text: str = "",
 ):
-    slot_filters = _list_filters_from_slots(slots) if intent == "list_products" else {}
-
-    # 1) LLM이 R SQL 작성
-    parsed = _llm_write_read_sql(text or name, intent, slots, name=name)
-    if parsed:
+    # 1) LLM이 filters/columns 채움 (SQL은 참고)
+    raw_spec = _llm_read_spec(text or name, intent, slots, name=name)
+    if raw_spec:
         if think is not None:
-            think.append(f"LLM SQL: {parsed['sql']}")
+            think.append("LLM 조회 스펙(filters/columns) 수신")
     else:
-        parsed = _fallback_read_sql(intent, slots, name=name)
         if think is not None:
-            think.append("LLM SQL 실패/거부 → 기본 SQL 사용")
-            think.append(f"요청 SQL: {parsed['sql']}")
+            think.append("LLM 조회 스펙 실패 → 슬롯/기본값으로 진행")
 
-    columns = parsed["columns"]
-    sql_filters = parsed.get("filters") or {}
-    # slots + SQL WHERE 병합 (SQL 우선)
-    filters = {**slot_filters, **sql_filters}
+    # check_stock / 목록에서 이름 힌트를 name_eq로 쓰기 쉽게
+    spec = _normalize_read_spec(raw_spec, intent, slots, name=name)
+    # 목록인데 사용자 문구에 상품명 완전일치 뉘앙스
+    req = text or ""
+    if intent == "list_products" and name and "name_like" not in spec["filters"]:
+        if any(k in req for k in ("상품명인", "이름이", "이란 상품", "라는 상품")):
+            spec["filters"]["name_eq"] = name
+            spec["filters"] = adapter.normalize_filters(spec["filters"])
+            spec["sql_ref"] = adapter.product_list_sql(spec["filters"], spec["columns"])
+            if not raw_spec or not str(raw_spec.get("sql_preview") or "").strip():
+                spec["sql_preview"] = spec["sql_ref"]
 
-    # 2) 데이터 로드: 로컬이면 LLM SQL 실행, 어댑터면 목록+보정 후 컬럼 투영
+    filters = spec["filters"]
+    columns = spec["columns"]
+
+    if think is not None:
+        think.append(f"filters: {filters or '{}'}")
+        think.append(f"columns: {', '.join(columns)}")
+        think.append(f"참고 SQL: {spec['sql_preview']}")
+        if spec["sql_preview"] != spec["sql_ref"]:
+            think.append(f"어댑터 기준 SQL: {spec['sql_ref']}")
+
+    # 2) 어댑터로 검증된 스펙 전달 (샵이 SQL 조립). 무시 시 클라이언트 보정.
     rows, src, meta = [], "db", None
     try:
-        a_rows, a_meta = adapter.list_products(filters if filters else None)
+        a_rows, a_meta = adapter.list_products(filters or None, columns)
         rows = [{
             "id": p.get("id"),
             "name": p.get("name") or "",
@@ -587,43 +577,56 @@ def _do_read(
             "category": p.get("category") or "",
         } for p in a_rows]
         src = "adapter"
-        meta = {**(a_meta or {}), "sql": parsed["sql"], "columns": columns}
+        meta = {
+            **(a_meta or {}),
+            "sql_preview": spec["sql_preview"],
+            "sql": spec["sql_ref"],
+            "columns": columns,
+            "filters": filters,
+        }
         if think is not None:
-            think.append(f"요청 쿼리: {meta.get('http')}")
+            think.append(f"어댑터 요청: {meta.get('http')}")
             if a_meta and a_meta.get("raw_count") is not None and a_meta.get("raw_count") != a_meta.get("count"):
                 think.append(
-                    f"어댑터 원본 {a_meta['raw_count']}건 → 조건 보정 후 {a_meta['count']}건"
+                    f"어댑터 원본 {a_meta['raw_count']}건 → 스펙 보정 후 {a_meta['count']}건"
                 )
     except adapter.AdapterError:
+        sql = adapter.local_product_sql(filters, columns)
         try:
-            rows = _run_local_read_sql(db, parsed["sql"])
+            rows = db.all(sql)
             src = "db"
-            meta = {"http": "(local db)", "sql": parsed["sql"], "columns": columns, "filters": filters}
+            meta = {
+                "http": "(local db)",
+                "sql": sql,
+                "sql_preview": spec["sql_preview"],
+                "columns": columns,
+                "filters": filters,
+            }
             if think is not None:
-                think.append("요청 쿼리: (local db · LLM SQL 실행)")
+                think.append(f"어댑터 불가 → 로컬 SQL: {sql}")
         except Exception as e:
-            # last resort: template local SQL
             if think is not None:
-                think.append(f"LLM SQL 로컬 실행 실패: {e} → 기본 조회")
+                think.append(f"로컬 조회 실패: {e}")
             rows, src, meta = _catalog_source(db, filters=filters or None)
             if meta is not None:
-                meta = {**meta, "sql": parsed["sql"], "columns": columns}
+                meta = {**meta, "columns": columns, "sql_preview": spec["sql_preview"]}
 
-    if "name" in (rows[0] if rows else {"name": ""}):
+    if rows and rows[0].get("name") is not None:
         rows = sorted(rows, key=lambda r: r.get("name") or "")
 
-    display_cols = [c for c in columns if c not in ("visible",)]
+    display_cols = list(columns)
     if think is not None:
-        think.append(f"SELECT 컬럼: {', '.join(display_cols)}")
+        think.append(f"표시 컬럼: {', '.join(display_cols)}")
 
     if intent == "check_stock":
-        products = _project_rows(rows, display_cols if display_cols else list(ALLOWED_READ_COLS))
+        products = _project_rows(rows, display_cols)
         hit = next((p for p in products if p.get("name") == name), None)
         if not hit and name:
-            # full-row match then project
             raw_hit = next((p for p in rows if p.get("name") == name), None)
             if raw_hit:
-                hit = _project_rows([raw_hit], display_cols or ["id", "name", "price", "stock", "category"])[0]
+                hit = _project_rows([raw_hit], display_cols)[0]
+        if not hit and products and filters.get("name_eq"):
+            hit = products[0] if len(products) == 1 else None
         if not hit:
             return {
                 "ok": False,
@@ -644,15 +647,15 @@ def _do_read(
             "message": msg,
             "products": [hit],
             "columns": display_cols,
+            "filters": filters,
             "catalog_source": src,
             "query": meta,
             "trace": {"branch": "agent-read", "intent": intent, "source": src},
         }
 
-    products = _project_rows(rows, display_cols if display_cols else ["id", "name", "price", "stock", "category"])
+    products = _project_rows(rows, display_cols)
 
     if intent == "inventory":
-        # inventory summary still uses stock when present
         low = [p for p in products if int(p.get("stock") or 0) <= 5] if any("stock" in p for p in products) else []
         out = [p for p in products if int(p.get("stock") or 0) == 0] if any("stock" in p for p in products) else []
         msg = (
@@ -666,6 +669,7 @@ def _do_read(
             "message": msg,
             "products": products,
             "columns": display_cols,
+            "filters": filters,
             "low_stock": low,
             "out_of_stock": out,
             "catalog_source": src,
@@ -673,7 +677,7 @@ def _do_read(
             "trace": {"branch": "agent-read", "intent": intent, "source": src},
         }
 
-    filt = _filter_summary({**(slots or {}), **{k: filters[k] for k in filters}})
+    filt = _filter_summary(filters)
     col_label = ", ".join(c for c in display_cols if c != "id")
     if filt:
         msg = f"{filt} 조건으로 상품 {len(products)}개를 가져왔습니다."
