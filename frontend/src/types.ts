@@ -143,7 +143,9 @@ export type OperatorChatResult = {
   }
   plan_id?: string
   risk_level?: RiskLevel
+  domain?: string
   products?: OperatorProductRow[]
+  rows?: Record<string, unknown>[]
   columns?: string[]
   low_stock?: OperatorProductRow[]
   out_of_stock?: OperatorProductRow[]
@@ -157,6 +159,7 @@ export type OperatorChatResult = {
     intent: string
     source: string
     decision?: string
+    domain?: string
   }
 }
 

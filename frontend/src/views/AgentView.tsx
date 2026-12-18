@@ -19,7 +19,6 @@ import type {
   OperatorDiff,
   OperatorDraft,
   OperatorPending,
-  OperatorProductRow,
 } from '../types'
 
 type WriteDraftState = {
@@ -35,6 +34,9 @@ const DRAFT_TITLES: Record<string, string> = {
   adjust_stock: '재고 조정',
   hide_product: '상품 비공개',
   delete_product: '상품 삭제',
+  answer_inquiry: '문의 답변',
+  update_order_status: '주문 상태',
+  update_inquiry_status: '문의 상태',
 }
 
 function slotToString(v: unknown): string {
@@ -145,6 +147,16 @@ const COL_LABELS: Record<string, string> = {
   stock: '재고',
   category: '카테고리',
   visible: '공개',
+  email: '이메일',
+  phone: '전화',
+  created_at: '생성',
+  status: '상태',
+  customer_ref: '고객',
+  total: '합계',
+  product_name: '상품',
+  body: '내용',
+  channel: '채널',
+  id: 'ID',
 }
 
 function visibleLabel(v: number | undefined) {
@@ -153,21 +165,32 @@ function visibleLabel(v: number | undefined) {
   return '—'
 }
 
-function ProductTable({
-  products,
+function cellValue(col: string, row: Record<string, unknown>) {
+  const raw = row[col]
+  if (raw === null || raw === undefined || raw === '') return '—'
+  if (col === 'price' || col === 'total') {
+    const n = typeof raw === 'number' ? raw : Number(raw)
+    return Number.isFinite(n) ? formatWon(n) : String(raw)
+  }
+  if (col === 'stock') return `${raw}개`
+  if (col === 'visible') return visibleLabel(typeof raw === 'number' ? raw : Number(raw))
+  if (typeof raw === 'object') return JSON.stringify(raw)
+  return String(raw)
+}
+
+function DomainTable({
+  rows,
   columns,
   highlight,
 }: {
-  products: OperatorProductRow[]
+  rows: Record<string, unknown>[]
   columns?: string[]
   highlight?: 'low' | 'out'
 }) {
   const cols =
     columns?.filter((c) => c !== 'id') ??
-    (['name', 'price', 'stock', 'category', 'visible'] as const).filter((c) =>
-      products.some((p) => (p as Record<string, unknown>)[c] !== undefined),
-    )
-  const viewCols = cols.length ? cols : ['name', 'price', 'stock', 'category', 'visible']
+    (rows[0] ? Object.keys(rows[0]).filter((c) => c !== 'id') : [])
+  const viewCols = cols.length ? cols : ['name']
 
   return (
     <table className="agent-product-table">
@@ -179,8 +202,8 @@ function ProductTable({
         </tr>
       </thead>
       <tbody>
-        {products.map((p) => {
-          const stock = p.stock ?? 0
+        {rows.map((p, idx) => {
+          const stock = Number(p.stock ?? NaN)
           const tone =
             highlight === 'out' && stock === 0
               ? 'out'
@@ -189,18 +212,12 @@ function ProductTable({
                 : viewCols.includes('stock') && stock === 0
                   ? 'out'
                   : ''
+          const key = String(p.id ?? idx)
           return (
-            <tr key={p.id} className={tone}>
-              {viewCols.map((c) => {
-                if (c === 'price')
-                  return <td key={c}>{p.price != null ? formatWon(p.price) : '—'}</td>
-                if (c === 'stock')
-                  return <td key={c}>{p.stock != null ? `${p.stock}개` : '—'}</td>
-                if (c === 'name') return <td key={c}>{p.name || '—'}</td>
-                if (c === 'category') return <td key={c}>{p.category || '—'}</td>
-                if (c === 'visible') return <td key={c}>{visibleLabel(p.visible)}</td>
-                return <td key={c}>{String((p as Record<string, unknown>)[c] ?? '—')}</td>
-              })}
+            <tr key={key} className={tone}>
+              {viewCols.map((c) => (
+                <td key={c}>{cellValue(c, p)}</td>
+              ))}
             </tr>
           )
         })}
@@ -803,18 +820,23 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       pendingRef.current = null
       setWriteDraft(null)
       const msg = r.message || ''
-      const table =
-        r.products?.length ? (
-          <ProductTable
-            products={r.products}
-            columns={r.columns}
-            highlight={r.intent === 'inventory' ? 'low' : undefined}
-          />
-        ) : null
-      pushHistory(
-        'assistant',
-        msg + (r.products?.length ? ` (상품 ${r.products.length}건)` : ''),
-      )
+      const rows =
+        (r.rows && r.rows.length
+          ? r.rows
+          : r.products?.length
+            ? (r.products as unknown as Record<string, unknown>[])
+            : null)
+      const table = rows?.length ? (
+        <DomainTable
+          rows={rows}
+          columns={r.columns}
+          highlight={r.intent === 'inventory' ? 'low' : undefined}
+        />
+      ) : null
+      const countNote = rows?.length
+        ? ` (${r.domain === 'product' || !r.domain ? '상품' : r.domain} ${rows.length}건)`
+        : ''
+      pushHistory('assistant', msg + countNote)
       await typewriterInto(
         loadingId,
         msg,

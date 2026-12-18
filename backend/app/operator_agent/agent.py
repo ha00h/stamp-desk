@@ -1,26 +1,29 @@
 """Agent-tab router for shop operations (not customer inquiry pipeline).
 
+Domains: product, member, order, inquiry (shop APIs via adapter).
+
 Branches:
   help  — how-to / capabilities: explain only, no plan, no execute offer
-  read  — list/inventory/check_stock: answer immediately, no approval
-  write — register/update/stock/hide/delete: approval card then adapter
+  read  — product/member/order/inquiry lookups: answer immediately
+  write — product + inquiry answer / status updates: approval then adapter
   ask   — missing slots: clarify and wait for next turn
 """
 import re
 from typing import Iterator, List, Optional
-from . import adapter, help_playbook, service
-from .db import uid, now
-from .llm import chat_json, chat_text, iter_text_chunks
-from .seed import TENANT
+from .. import adapter, help_playbook, service
+from ..db import uid, now
+from ..llm import chat_json, chat_text, iter_text_chunks
+from ..seed import TENANT
+from .domains import DOMAIN_READ_HANDLERS, DOMAIN_READ_INTENTS
+from .domains import product as product_domain
 
-READ_INTENTS = ("list_products", "inventory", "check_stock")
-WRITE_INTENTS = (
-    "register_product",
-    "update_product",
-    "adjust_stock",
-    "hide_product",
-    "delete_product",
+READ_INTENTS = product_domain.READ_INTENTS + DOMAIN_READ_INTENTS
+WRITE_INTENTS = product_domain.WRITE_INTENTS + (
+    "answer_inquiry",
+    "update_order_status",
+    "update_inquiry_status",
 )
+PRODUCT_WRITE_INTENTS = product_domain.WRITE_INTENTS
 ALL_INTENTS = READ_INTENTS + WRITE_INTENTS + ("unknown",)
 HELP_TOPICS = help_playbook.HELP_TOPICS
 HISTORY_MAX_TURNS = 12
@@ -46,57 +49,58 @@ INTENT_SCHEMA = {
         "stock_gt": {"type": "integer"},
         # 1=공개, 0=비공개, -1=전체, 2=미지정(조회 필터 없음)
         "visible": {"type": "integer"},
+        "order_id": {"type": "string"},
+        "inquiry_id": {"type": "string"},
+        "member_q": {"type": "string"},
+        "status": {"type": "string"},
+        "answer": {"type": "string"},
     },
     "required": [
         "mode", "intent", "topic",
         "name", "price", "stock", "delta", "category", "description",
         "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
-        "visible",
+        "visible", "order_id", "inquiry_id", "member_q", "status", "answer",
     ],
     "additionalProperties": False,
 }
 
 SYSTEM = (
     "너는 쇼핑몰 운영 에이전트다. 고객 상담이 아니라 판매자 운영 요청만 다룬다.\n"
+    "도메인: product(상품), member(회원), order(주문), inquiry(고객 문의).\n"
     "먼저 mode를 고른다.\n"
     "- help: 사용법·방법·어떻게·뭐 할 수 있어·어드민 절차·승인 의미 등 **설명만** 원할 때. "
     "실행(등록해줘/수정해/재고 알려줘)이 아니라 안내 질문.\n"
-    "- act: 실제 조회·등록·수정·재고·비공개·삭제를 **수행**하려는 요청.\n"
+    "- act: 실제 조회·등록·수정·재고·비공개·삭제·회원/주문/문의 조회·답변을 **수행**하려는 요청.\n"
     "방법+실행이 한 문장에 있으면 mode=help만 선택한다(실행은 다음 턴).\n"
     "mode=help이면 topic을 고르고 intent는 unknown으로 둬도 된다.\n"
     "topic: register_product|update_product|adjust_stock|hide_product|delete_product|"
-    "list_products|approval|shop_admin|capabilities|general\n"
-    "mode=act이면 CRUD intent를 고른다.\n"
-    "CRUD 매핑:\n"
-    "- R(조회): list_products, inventory, check_stock → 즉시 조회만, DB 변경 없음\n"
-    "- C(생성): register_product → 승인 후 등록\n"
-    "- U(수정): update_product, adjust_stock → 승인 후 변경\n"
-    "- D(삭제): delete_product → 승인 후 영구 삭제. "
-    "hide_product → 승인 후 비공개(숨김). 삭제≠비공개.\n"
-    "intent:\n"
-    "- list_products: 상품 목록/필터 조회(가격·재고·공개/비공개, 이름만 알려줘 포함)\n"
-    "- inventory: 전체 재고 현황·기본 부족/품절 요약(구체 숫자 조건 없으면)\n"
-    "- check_stock: 특정 상품 재고 확인\n"
-    "- register_product: 신규 등록\n"
-    "- update_product: 기존 상품의 가격·설명·사진·이름 수정\n"
-    "- adjust_stock: 재고 증감\n"
-    "- hide_product: 비공개/숨김 (삭제 아님)\n"
-    "- delete_product: 영구 삭제 (삭제·지워·없애)\n"
+    "list_products|list_members|list_orders|list_inquiries|approval|shop_admin|capabilities|general\n"
+    "mode=act이면 intent를 고른다.\n"
+    "R(즉시 조회):\n"
+    "- list_products / inventory / check_stock — 상품\n"
+    "- list_members — 회원 목록\n"
+    "- list_orders / get_order — 주문 목록·단건\n"
+    "- list_inquiries / get_inquiry — 고객 문의 목록·단건\n"
+    "C/U/D(승인 후):\n"
+    "- register_product / update_product / adjust_stock / hide_product / delete_product\n"
+    "- answer_inquiry — 문의 답변\n"
+    "- update_order_status / update_inquiry_status — 상태 변경\n"
     "- unknown: 판단 불가\n"
-    "대화 기록이 있으면 '그거/방금/그 상품' 등 지시어를 기록으로 해소해 name 등에 반영한다.\n"
+    "대화 기록이 있으면 '그거/방금/그 주문' 등 지시어를 기록으로 해소한다.\n"
     "필드 규칙:\n"
-    "- name: 실제 상품명만. 문장 전체·숫자만·요청문은 절대 name에 넣지 마라. 없으면 빈 문자열.\n"
-    "- price/stock: 등록·수정에서 설정할 값만. 조회 필터에 쓰지 마라.\n"
-    "- min_price/max_price: 목록 가격 필터. "
-    "'N원 이상/보다 비싼/초과'→min_price=N, 'N원 이하/보다 싼'→max_price=N. 없으면 0.\n"
-    "- min_stock/max_stock: 재고 이상/이하(포함). '재고 N개 이상'→min_stock, '재고 N개 이하'→max_stock.\n"
-    "- stock_lt/stock_gt: 재고 미만/초과(미포함). '재고 N개 미만/보다 적은'→stock_lt=N. 없으면 0.\n"
-    "- visible: 목록 공개 여부. '공개 상품/공개만'→1, '비공개 상품/숨긴 상품/비공개만'→0, "
-    "'전체 상품/공개·비공개 모두'→-1. 언급 없으면 2(미지정=기본 공개만).\n"
-    "- category: 사용자가 명시한 가족·전략·협력·모험·경영만. 추측하지 말고 없으면 빈 문자열.\n"
-    "- delta: 재고 증감만. 없으면 0.\n"
-    "조회(R)는 상품명이 필요 없을 수 있다. check_stock·C/U/D는 상품명이 필요하다. "
-    "'비공개 상품 보여줘'는 hide가 아니라 list_products+visible=0."
+    "- name: 실제 상품명만. 없으면 빈 문자열.\n"
+    "- order_id / inquiry_id: 단건 조회·상태변경·답변에 쓰는 id. 없으면 빈 문자열.\n"
+    "- member_q: 회원 검색어(이름·이메일·전화). "
+    "'회원 정보/목록 가져와'처럼 검색 대상이 없으면 빈 문자열. "
+    "'정보','목록','현황'은 검색어가 아니다.\n"
+    "- status: 주문/문의 상태 필터 또는 변경 목표값. 없으면 빈 문자열.\n"
+    "- answer: 문의 답변 본문. 없으면 빈 문자열.\n"
+    "- price/stock: 등록·수정 값만. 조회 필터에 쓰지 마라.\n"
+    "- min_price/max_price/min_stock/max_stock/stock_lt/stock_gt/visible: 상품 목록 필터. "
+    "visible: 공개=1, 비공개=0, 전체=-1, 미지정=2.\n"
+    "- category / delta: 기존과 동일.\n"
+    "'비공개 상품 보여줘'는 hide가 아니라 list_products+visible=0. "
+    "'회원 목록'은 list_members, '주문 현황'은 list_orders, '문의 목록'은 list_inquiries."
 )
 
 HELP_SYSTEM = (
@@ -158,6 +162,13 @@ DEFAULT_READ_COLS = ("id", "name", "price", "stock", "category", "visible")
 
 NOISE_NAMES = {
     "새로운", "상품", "신규", "신상", "이거", "저거", "그거", "게임", "이름", "가격", "재고",
+}
+
+# 회원 검색어로 쓰면 안 되는 일반 명사·동사 조각
+MEMBER_Q_STOP = {
+    "목록", "리스트", "현황", "조회", "정보", "정보를", "정보가", "정보는",
+    "데이터", "자료", "검색", "찾아", "찾아줘", "가져와", "가져와줘",
+    "보여줘", "알려줘", "전부", "전체", "모든", "멤버", "고객", "회원",
 }
 
 HELP_HINT_RE = re.compile(
@@ -245,6 +256,12 @@ def _rule_help_topic(text: str) -> Optional[str]:
         return "delete_product"
     if any(k in t for k in ("비공개", "숨김", "숨겨")):
         return "hide_product"
+    if any(k in t for k in ("회원", "멤버")):
+        return "list_members"
+    if any(k in t for k in ("주문", "오더")):
+        return "list_orders"
+    if any(k in t for k in ("문의", "상담")):
+        return "list_inquiries"
     if any(k in t for k in ("조회", "목록", "리스트", "필터")):
         return "list_products"
     return "general"
@@ -378,6 +395,31 @@ def _rule_intent(text: str, products) -> Optional[str]:
     t = text.strip()
     if any(k in t for k in ("승인 대기", "담당자 확인")):
         return None
+    # 도메인 조회 (상품보다 구체 키워드 우선)
+    if any(k in t for k in ("회원", "멤버", "고객 목록", "가입자")) and any(
+        k in t
+        for k in (
+            "목록", "리스트", "보여", "알려", "조회", "가져와", "검색",
+            "찾아", "정보",
+        )
+    ):
+        return "list_members"
+    if re.search(r"주문\s*(번호|id|ID)?\s*[:#]?\s*([A-Za-z0-9\-_]{4,})", t) or (
+        "주문" in t and any(k in t for k in ("상세", "단건", "찾아", "조회해")) and re.search(r"[A-Za-z0-9\-_]{6,}", t)
+    ):
+        return "get_order"
+    if any(k in t for k in ("주문", "오더")) and any(
+        k in t for k in ("목록", "리스트", "현황", "보여", "알려", "조회", "가져와")
+    ):
+        return "list_orders"
+    if ("문의" in t or "상담" in t) and any(
+        k in t for k in ("답변", "답장", "회신")
+    ) and not any(k in t for k in ("방법", "어떻게")):
+        return "answer_inquiry"
+    if ("문의" in t or "상담" in t) and any(
+        k in t for k in ("목록", "리스트", "현황", "보여", "알려", "조회", "가져와", "대기")
+    ):
+        return "list_inquiries"
     # 가격 필터 조회: "50000원 보다 비싼 상품만 보여줘"
     if re.search(r"\d[\d,]*\s*원", t) and any(
         k in t for k in ("이상", "이하", "보다 비", "보다 싼", "초과", "미만", "비싼", "싼 ")
@@ -436,6 +478,10 @@ _SLOT_LABELS = {
     "stock": "재고 수량",
     "delta": "증감 수량",
     "update_fields": "수정 내용(가격·설명·이름 등)",
+    "order_id": "주문 ID",
+    "inquiry_id": "문의 ID",
+    "status": "상태",
+    "answer": "답변 내용",
 }
 
 
@@ -447,6 +493,18 @@ def _clean_product_name(name: str) -> str:
     if name in NOISE_NAMES:
         return ""
     return name
+
+
+def _sanitize_member_q(q: str) -> str:
+    token = (q or "").strip()
+    if not token:
+        return ""
+    bare = re.sub(r"[은는이가을를의만]$", "", token)
+    if token in MEMBER_Q_STOP or bare in MEMBER_Q_STOP:
+        return ""
+    if len(token) < 2:
+        return ""
+    return token
 
 
 def _looks_like_price_token(s: str) -> bool:
@@ -500,6 +558,32 @@ def _missing_slot_keys(intent: str, args: dict) -> list:
         if not renamed and not any(k in args for k in ("price", "description", "image_url")):
             missing.append("update_fields")
         return missing
+    if intent == "get_order":
+        if not (args.get("order_id") or "").strip():
+            missing.append("order_id")
+        return missing
+    if intent == "get_inquiry":
+        if not (args.get("inquiry_id") or "").strip():
+            missing.append("inquiry_id")
+        return missing
+    if intent == "answer_inquiry":
+        if not (args.get("inquiry_id") or "").strip():
+            missing.append("inquiry_id")
+        if not (args.get("answer") or "").strip():
+            missing.append("answer")
+        return missing
+    if intent == "update_order_status":
+        if not (args.get("order_id") or "").strip():
+            missing.append("order_id")
+        if not (args.get("status") or "").strip():
+            missing.append("status")
+        return missing
+    if intent == "update_inquiry_status":
+        if not (args.get("inquiry_id") or "").strip():
+            missing.append("inquiry_id")
+        if not (args.get("status") or "").strip():
+            missing.append("status")
+        return missing
     return missing
 
 
@@ -543,6 +627,27 @@ def _draft_fields(intent: str) -> list:
         return [
             {"key": "name", "label": "상품명", "type": "text", "required": True,
              "placeholder": "삭제할 상품"},
+        ]
+    if intent == "answer_inquiry":
+        return [
+            {"key": "inquiry_id", "label": "문의 ID", "type": "text", "required": True,
+             "placeholder": "문의 식별자"},
+            {"key": "answer", "label": "답변", "type": "text", "required": True,
+             "placeholder": "고객에게 보낼 답변"},
+        ]
+    if intent == "update_order_status":
+        return [
+            {"key": "order_id", "label": "주문 ID", "type": "text", "required": True,
+             "placeholder": "주문 식별자"},
+            {"key": "status", "label": "상태", "type": "text", "required": True,
+             "placeholder": "예: paid, shipped, cancelled"},
+        ]
+    if intent == "update_inquiry_status":
+        return [
+            {"key": "inquiry_id", "label": "문의 ID", "type": "text", "required": True,
+             "placeholder": "문의 식별자"},
+            {"key": "status", "label": "상태", "type": "text", "required": True,
+             "placeholder": "예: open, answered, closed"},
         ]
     return []
 
@@ -1019,20 +1124,36 @@ def _do_read(
         msg = f"{filt} 조건으로 상품 {len(products)}개를 가져왔습니다."
     else:
         msg = f"상품 {len(products)}개를 가져왔습니다."
-    if col_label and set(display_cols) - {"id"} != {"name", "price", "stock", "category"}:
+    default_view = {"name", "price", "stock", "category", "visible"}
+    if col_label and set(display_cols) - {"id"} != default_view:
         msg += f" (표시: {col_label})"
     return {
         "ok": True,
         "mode": "read",
         "intent": intent,
+        "domain": "product",
         "message": msg,
         "products": products,
+        "rows": products,
         "columns": display_cols,
         "filters": filters or {},
         "query": meta,
         "catalog_source": src,
         "trace": {"branch": "agent-read", "intent": intent, "source": src},
     }
+
+
+def _do_domain_read(intent: str, slots: Optional[dict] = None, think: Optional[list] = None):
+    """회원·주문·문의 조회 — domains/* 핸들러로 위임."""
+    handler = DOMAIN_READ_HANDLERS.get(intent)
+    if not handler:
+        return {
+            "ok": False,
+            "mode": "ask",
+            "intent": intent,
+            "message": "지원하지 않는 조회입니다.",
+        }
+    return handler(intent, slots=slots, think=think)
 
 
 def _find_product(db, name: str):
@@ -1204,6 +1325,19 @@ def _build_changes(db, intent: str, args: dict):
         add("existence", "상품", current["name"], "삭제")
         return {"product": current["name"], "action": "상품 삭제", "changes": changes}
 
+    if intent == "answer_inquiry":
+        add("inquiry_id", "문의", None, args.get("inquiry_id"))
+        add("answer", "답변", None, args.get("answer"))
+        return {"product": args.get("inquiry_id") or "문의", "action": "문의 답변", "changes": changes}
+    if intent == "update_order_status":
+        add("order_id", "주문", None, args.get("order_id"))
+        add("status", "상태", None, args.get("status"))
+        return {"product": args.get("order_id") or "주문", "action": "주문 상태 변경", "changes": changes}
+    if intent == "update_inquiry_status":
+        add("inquiry_id", "문의", None, args.get("inquiry_id"))
+        add("status", "상태", None, args.get("status"))
+        return {"product": args.get("inquiry_id") or "문의", "action": "문의 상태 변경", "changes": changes}
+
     return {"product": name, "action": intent, "changes": changes}
 
 
@@ -1224,11 +1358,57 @@ def _rule_slots(text: str, products) -> dict:
         "stock_lt": 0,
         "stock_gt": 0,
         "visible": None,
+        "order_id": "",
+        "inquiry_id": "",
+        "member_q": "",
+        "status": "",
+        "answer": "",
     }
 
     known = _match_product_name(text, products)
     if known:
         out["name"] = known
+
+    oid = re.search(
+        r"주문\s*(?:번호|id|ID)?\s*[:#]?\s*([A-Za-z0-9\-_]{4,})",
+        text,
+    ) or re.search(r"\border[_-]?id\s*[=:]?\s*([A-Za-z0-9\-_]{4,})", text, re.I)
+    if oid:
+        out["order_id"] = oid.group(1)
+    iid = re.search(
+        r"문의\s*(?:번호|id|ID)?\s*[:#]?\s*([A-Za-z0-9\-_]{4,})",
+        text,
+    ) or re.search(r"\binquiry[_-]?id\s*[=:]?\s*([A-Za-z0-9\-_]{4,})", text, re.I)
+    if iid:
+        out["inquiry_id"] = iid.group(1)
+    if "회원" in text or "멤버" in text:
+        # "회원 정보를 가져와줘"의 '정보'는 검색어가 아님. 실제 이름·이메일·전화만.
+        mq = (
+            re.search(
+                r"(?:회원|멤버|고객)\s*(?:검색|찾아(?:서|줘)?|조회)?\s*"
+                r"([가-힣A-Za-z0-9@._\-]{2,})",
+                text,
+            )
+            or re.search(
+                r"(?:회원|멤버|고객)\s*(?:중|에서)?\s*"
+                r"([가-힣A-Za-z0-9@._\-]{2,})\s*(?:검색|찾아|조회|보여|알려)",
+                text,
+            )
+        )
+        if mq:
+            token = _sanitize_member_q(mq.group(1))
+            if token:
+                out["member_q"] = token
+    st = re.search(
+        r"상태\s*(?:를|을|는|가)?\s*([A-Za-z가-힣0-9_\-]+)",
+        text,
+    )
+    if st:
+        out["status"] = st.group(1)
+    if any(k in text for k in ("답변", "답장", "회신")):
+        ans = re.search(r"(?:답변|답장|회신)\s*(?:은|는|:)?\s*[「\"']?(.+?)[」\"']?\s*$", text)
+        if ans and len(ans.group(1).strip()) >= 2:
+            out["answer"] = ans.group(1).strip()
 
     # 공개/비공개 목록 필터 (쓰기 '비공개로'와 구분)
     if re.search(r"(비공개|숨긴|숨김)\s*(상품|목록|리스트|만)|비공개\s*만|숨긴\s*것만", text):
@@ -1277,8 +1457,12 @@ def _rule_slots(text: str, products) -> dict:
         out["min_price"] or out["max_price"] or out["min_stock"] or out["stock_lt"] or out["stock_gt"]
         or out["max_stock"] is not None
     ) or any(
-        k in text for k in ("리스트", "목록", "보여줘", "보여 줘", "만 보여", "알려줘", "이름만")
-    )
+        k in text
+        for k in (
+            "리스트", "목록", "보여줘", "보여 줘", "만 보여", "알려줘", "이름만",
+            "가져와", "가져 와", "조회",
+        )
+    ) or any(k in text for k in ("회원", "멤버", "주문", "문의", "상담"))
 
     # rename pair: 윙스를 윙스팬으로 고쳐 — "가격을 20000원으로 변경"은 제외
     # 왼쪽(을/를)=기존명, 오른쪽(으로)=새이름. 전체문장 known이 새이름을 집어가면 덮어씀.
@@ -1359,9 +1543,10 @@ def _rule_slots(text: str, products) -> dict:
         and not list_filter
         and not re.match(r"^\s*(가격|재고|증감|\d)", text)
     ):
+        # `\s*원`은 '회원' 안의 '원'에 오탐 → 통화(숫자+원)만 구분
         name_m = re.match(
-            r"^\s*(.+?)(?:\s+\d|\s*원|\s*가격|\s*재고|\s*등록|\s*비공개|\s*삭제|\s*지워|"
-            r"\s*없애|\s*숨겨|\s*로\s)",
+            r"^\s*(.+?)(?:\s+\d|\s+\d[\d,]*\s*원|(?<![가-힣A-Za-z])원|\s*가격|\s*재고|"
+            r"\s*등록|\s*비공개|\s*삭제|\s*지워|\s*없애|\s*숨겨|\s*로\s)",
             text,
         )
         if name_m:
@@ -1413,6 +1598,21 @@ def _write_args(intent: str, out: dict, image_url: str):
             args["image_url"] = image_url
     elif intent == "adjust_stock":
         args["delta"] = int(out.get("delta") or 0)
+    elif intent == "answer_inquiry":
+        args = {
+            "inquiry_id": (out.get("inquiry_id") or "").strip(),
+            "answer": (out.get("answer") or "").strip(),
+        }
+    elif intent == "update_order_status":
+        args = {
+            "order_id": (out.get("order_id") or "").strip(),
+            "status": (out.get("status") or "").strip(),
+        }
+    elif intent == "update_inquiry_status":
+        args = {
+            "inquiry_id": (out.get("inquiry_id") or "").strip(),
+            "status": (out.get("status") or "").strip(),
+        }
     return args
 
 
@@ -1498,6 +1698,16 @@ def _slot_summary(slots: dict) -> str:
         parts.append(f"stock_gt={slots['stock_gt']}")
     if slots.get("visible") is not None and slots.get("visible") != 2:
         parts.append(f"visible={slots['visible']}")
+    if slots.get("order_id"):
+        parts.append(f"order_id={slots['order_id']}")
+    if slots.get("inquiry_id"):
+        parts.append(f"inquiry_id={slots['inquiry_id']}")
+    if slots.get("member_q"):
+        parts.append(f"member_q={slots['member_q']}")
+    if slots.get("status"):
+        parts.append(f"status={slots['status']}")
+    if slots.get("answer"):
+        parts.append(f"answer={str(slots['answer'])[:40]}")
     if slots.get("stock"):
         parts.append(f"stock={slots['stock']}")
     if slots.get("delta"):
@@ -1523,6 +1733,11 @@ def _empty_slots():
         "stock_lt": 0,
         "stock_gt": 0,
         "visible": None,
+        "order_id": "",
+        "inquiry_id": "",
+        "member_q": "",
+        "status": "",
+        "answer": "",
     }
 
 
@@ -1605,18 +1820,80 @@ def _merge_llm_slots(text: str, products, out: dict, rule_slots: dict, think: li
 
     if rule_slots.get("new_name") and not merged.get("new_name"):
         merged["new_name"] = rule_slots["new_name"]
+
+    if merged.get("member_q"):
+        cleaned_q = _sanitize_member_q(str(merged["member_q"]))
+        if cleaned_q != merged["member_q"]:
+            think.append(f"member_q 폐기(일반어): {merged['member_q']}")
+        merged["member_q"] = cleaned_q
     return merged
+
+
+def _scrub_domain_read_slots(intent: str, slots: dict, think: Optional[list] = None) -> dict:
+    """회원/주문/문의 조회에 상품 슬롯(name·price·visible 등)이 섞이지 않게 정리."""
+    out = dict(slots or {})
+    if intent not in DOMAIN_READ_INTENTS:
+        return out
+    drop_keys = (
+        "name", "new_name", "price", "stock", "delta", "category", "description",
+        "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
+        "visible",
+    )
+    cleared = []
+    for k in drop_keys:
+        if out.get(k) not in ("", 0, None):
+            cleared.append(f"{k}={out.get(k)}")
+        if k == "visible":
+            out[k] = None
+        elif k in ("max_stock",):
+            out[k] = None
+        elif isinstance(out.get(k), int):
+            out[k] = 0
+        else:
+            out[k] = ""
+    if intent == "list_members":
+        out["member_q"] = _sanitize_member_q(str(out.get("member_q") or ""))
+        out["order_id"] = ""
+        out["inquiry_id"] = ""
+        out["answer"] = ""
+    elif intent in ("list_orders", "get_order"):
+        out["member_q"] = ""
+        out["inquiry_id"] = ""
+        out["answer"] = ""
+    elif intent in ("list_inquiries", "get_inquiry"):
+        out["member_q"] = ""
+        out["order_id"] = ""
+    if cleared and think is not None:
+        think.append(f"도메인 조회용으로 상품 슬롯 제거: {', '.join(cleared)}")
+    return out
 
 
 def _extract(db, text: str, history: Optional[List[dict]] = None):
     """Returns mode, intent, topic, slots, source, think steps.
 
     LLM-first: mode (act|help) + CRUD/intent. Rule fallback on LLM failure.
+    Clear member/order/inquiry list phrases skip product catalog + product LLM tools.
     """
     history = _normalize_history(history)
     think = [f"입력: {text}"]
     if history:
         think.append(f"대화 기록 {len(history)}턴 주입")
+
+    # 회원·주문·문의 조회는 상품 카탈로그/상품 intent 도구를 타지 않음
+    # (사용법 질문 help는 제외)
+    domain_ruled = _rule_intent(text, [])
+    if (
+        domain_ruled in DOMAIN_READ_INTENTS
+        and not (HELP_HINT_RE.search(text) and not ACT_HINT_RE.search(text))
+    ):
+        rule_slots = _scrub_domain_read_slots(domain_ruled, _rule_slots(text, []), think)
+        think.append(
+            f"도메인 조회 규칙 확정: {domain_ruled} · 슬롯 {_slot_summary(rule_slots)} "
+            "(상품 분류 LLM·카탈로그 생략)"
+        )
+        think.append("R(조회) → 승인 없이 즉시 실행")
+        return "act", domain_ruled, "general", rule_slots, "rule", think
+
     products, catalog_src, _meta = _catalog_source(db)
     think.append(
         f"{'어댑터' if catalog_src == 'adapter' else '로컬 DB'} 상품 {len(products)}개 로드"
@@ -1666,6 +1943,16 @@ def _extract(db, text: str, history: Optional[List[dict]] = None):
             f"stock={out.get('stock') or 0} · delta={out.get('delta') or 0}"
         )
         merged = _merge_llm_slots(text, products, out, rule_slots, think)
+        # LLM이 상품 intent로 빗나가도 도메인 규칙이 있으면 교정
+        ruled = _rule_intent(text, products)
+        if (
+            ruled in DOMAIN_READ_INTENTS
+            and intent in ("list_products", "inventory", "check_stock", "unknown")
+        ):
+            think.append(f"도메인 규칙으로 intent 교정: {intent} → {ruled}")
+            intent = ruled
+        if intent in DOMAIN_READ_INTENTS:
+            merged = _scrub_domain_read_slots(intent, merged, think)
         think.append(f"병합 슬롯: {_slot_summary(merged)}")
         if intent in READ_INTENTS:
             think.append("R(조회) → 승인 없이 즉시 실행")
@@ -1680,8 +1967,13 @@ def _extract(db, text: str, history: Optional[List[dict]] = None):
         return "help", "help", help_topic, rule_slots, "rule-fallback", think
     ruled = _rule_intent(text, products)
     if ruled:
-        think.append(f"규칙 폴백 인텐트: {ruled} · 슬롯 {_slot_summary(rule_slots)}")
-        return "act", ruled, "general", rule_slots, "rule-fallback", think
+        slots = (
+            _scrub_domain_read_slots(ruled, rule_slots, think)
+            if ruled in DOMAIN_READ_INTENTS
+            else rule_slots
+        )
+        think.append(f"규칙 폴백 인텐트: {ruled} · 슬롯 {_slot_summary(slots)}")
+        return "act", ruled, "general", slots, "rule-fallback", think
     think.append("unknown으로 분류")
     return "act", "unknown", "general", rule_slots, "fallback", think
 
@@ -1807,7 +2099,7 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
         ) or "(없음)")
     )
     # Missing product / nothing to change → suggest similar names; no approval card yet
-    if intent != "register_product" and (
+    if intent in PRODUCT_WRITE_INTENTS and intent != "register_product" and (
         diff.get("warning") or not (diff.get("changes") or [])
     ):
         lookup = args.get("product_name") or args.get("name") or ""
@@ -1855,10 +2147,16 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
          "received", None, now(), now()),
     )
     doc = db.one("SELECT id FROM document LIMIT 1")
+    subject = (
+        args.get("name")
+        or args.get("order_id")
+        or args.get("inquiry_id")
+        or intent
+    )
     plan = service.create_plan(
         db,
         iid,
-        f"{args['name']} {intent} 처리안을 만들었습니다.",
+        f"{subject} {intent} 처리안을 만들었습니다.",
         [{"tool": intent, "args": args}],
         [doc["id"]] if doc else [],
         model="operator-agent",
@@ -1909,25 +2207,28 @@ def create_write_plan(db, intent: str, args: dict, text: str = ""):
     if intent not in WRITE_INTENTS:
         raise ValueError(f"unsupported intent: {intent}")
     args = dict(args or {})
-    name = (args.get("name") or args.get("product_name") or "").strip()
-    if not name:
-        raise ValueError("name required")
-    args.setdefault("name", name)
-    if intent != "register_product":
-        args.setdefault("product_name", args.get("product_name") or name)
-    if intent == "register_product":
-        args.setdefault("price", int(args.get("price") or 0))
-        args.setdefault("stock", int(args.get("stock") or 0))
-        args.setdefault("category", args.get("category") or "가족")
-        args.setdefault("description", args.get("description") or "")
-        args.setdefault("image_url", args.get("image_url") or "")
-    if intent == "update_product" and args.get("new_name"):
-        args["product_name"] = args.get("product_name") or name
-        args["name"] = args["new_name"]
+    if intent in PRODUCT_WRITE_INTENTS:
+        name = (args.get("name") or args.get("product_name") or "").strip()
+        if not name:
+            raise ValueError("name required")
+        args.setdefault("name", name)
+        if intent != "register_product":
+            args.setdefault("product_name", args.get("product_name") or name)
+        if intent == "register_product":
+            args.setdefault("price", int(args.get("price") or 0))
+            args.setdefault("stock", int(args.get("stock") or 0))
+            args.setdefault("category", args.get("category") or "가족")
+            args.setdefault("description", args.get("description") or "")
+            args.setdefault("image_url", args.get("image_url") or "")
+        if intent == "update_product" and args.get("new_name"):
+            args["product_name"] = args.get("product_name") or name
+            args["name"] = args["new_name"]
+        label = text or f"{name} {intent}"
+    else:
+        label = text or intent
     missing = _missing_slot_keys(intent, args)
     if missing:
         raise ValueError(f"missing slots: {', '.join(missing)}")
-    label = text or f"{name} {intent}"
     think = [f"구조화 초안 제출: {intent}", f"쓰기 인자: {_slot_summary(args)}"]
     return _do_write(db, label, intent, args, "write-draft", think)
 
@@ -2029,6 +2330,26 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 think.append(f"새 쓰기 인텐트 {intent} → pending 교체")
 
     if intent in READ_INTENTS:
+        if intent in DOMAIN_READ_INTENTS:
+            result = _do_domain_read(intent, slots=out, think=think)
+            if result.get("mode") == "ask":
+                return _with_meta(
+                    result,
+                    source,
+                    think,
+                    "agent-ask",
+                    intent,
+                    f"ask — {intent} 슬롯/조회",
+                )
+            result["pending"] = None
+            return _with_meta(
+                result,
+                source if source != "fallback" else "rule",
+                think,
+                "agent-read",
+                intent,
+                f"read/{intent} — {result.get('domain')} 즉시 응답",
+            )
         if intent == "check_stock":
             name = (out.get("name") or "").strip()
             args = {"name": name, "product_name": name}

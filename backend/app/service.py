@@ -3,7 +3,12 @@ import json
 from .db import uid, now
 from .seed import TENANT
 
-ALLOWED_TOOLS = {"lookup_delivery", "check_stock", "issue_coupon", "create_exchange", "create_refund", "change_address", "recommend_products", "adjust_stock", "register_product", "hide_product", "delete_product", "update_product"}
+ALLOWED_TOOLS = {
+    "lookup_delivery", "check_stock", "issue_coupon", "create_exchange", "create_refund",
+    "change_address", "recommend_products", "adjust_stock", "register_product",
+    "hide_product", "delete_product", "update_product",
+    "answer_inquiry", "update_order_status", "update_inquiry_status",
+}
 READ_ONLY = {"lookup_delivery", "check_stock", "recommend_products"}
 
 class InvalidTransition(Exception): pass

@@ -92,6 +92,11 @@ def _llm_from_rules(db):
             "stock_lt": 0,
             "stock_gt": 0,
             "visible": 2,
+            "order_id": "",
+            "inquiry_id": "",
+            "member_q": "",
+            "status": "",
+            "answer": "",
         }
         if help_topic and operator_agent.HELP_HINT_RE.search(text):
             # Mixed: how-to + act verb → help only
@@ -133,6 +138,11 @@ def _llm_from_rules(db):
             "stock_lt": int(slots.get("stock_lt") or 0),
             "stock_gt": int(slots.get("stock_gt") or 0),
             "visible": visible,
+            "order_id": slots.get("order_id") or "",
+            "inquiry_id": slots.get("inquiry_id") or "",
+            "member_q": slots.get("member_q") or "",
+            "status": slots.get("status") or "",
+            "answer": slots.get("answer") or "",
         }
     return fake
 
@@ -140,19 +150,20 @@ def _llm_from_rules(db):
 class OperatorAgentTest(unittest.TestCase):
     def setUp(self):
         self.db = DB(); seed(self.db)
+        # Patch the implementation module (package __getattr__ does not intercept setattr)
         self._llm_patch = patch.object(
-            operator_agent, "chat_json", side_effect=_llm_from_rules(self.db)
+            operator_agent.agent, "chat_json", side_effect=_llm_from_rules(self.db)
         )
         self._llm_patch.start()
         self.addCleanup(self._llm_patch.stop)
-        self._text_patch = patch.object(operator_agent, "chat_text", return_value=None)
+        self._text_patch = patch.object(operator_agent.agent, "chat_text", return_value=None)
         self._text_patch.start()
         self.addCleanup(self._text_patch.stop)
 
     def _offline(self):
         """Force local DB path (shop adapter unavailable)."""
         return patch.object(
-            operator_agent.adapter, "list_products", side_effect=AdapterError("offline")
+            operator_agent.agent.adapter, "list_products", side_effect=AdapterError("offline")
         )
 
     def test_list_products_is_read_branch(self):
@@ -224,7 +235,7 @@ class OperatorAgentTest(unittest.TestCase):
             {"id": "p1", "name": "공개게임", "price": 10000, "stock": 3, "category": "가족", "visible": 1},
             {"id": "p2", "name": "숨긴게임", "price": 20000, "stock": 1, "category": "전략", "visible": 0},
         ]
-        with patch.object(operator_agent.adapter, "list_products", side_effect=lambda f=None, c=None: (
+        with patch.object(operator_agent.agent.adapter, "list_products", side_effect=lambda f=None, c=None: (
             [p for p in catalog if (f or {}).get("visible", 1) == -1
              or int(p.get("visible", 1)) == int((f or {}).get("visible", 1))],
             {"http": "mock", "sql": "", "filters": f or {}, "columns": c or [], "raw_count": 2, "count": 1},
@@ -243,6 +254,82 @@ class OperatorAgentTest(unittest.TestCase):
             r = operator_agent.handle(self.db, "아크 노바 비공개로 해줘")
         self.assertEqual(r["intent"], "hide_product")
         self.assertIn(r["mode"], ("write", "ask"))
+
+    def test_list_members_domain_read(self):
+        sample = [
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "phone": "010", "created_at": "2026-01-01"},
+            {"id": "m2", "email": "b@x.com", "name": "김철수", "phone": "011", "created_at": "2026-01-02"},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter, "list_members", return_value=(sample, {"http": "mock"})
+        ):
+            r = operator_agent.handle(self.db, "회원 목록 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["mode"], "read")
+        self.assertEqual(r["intent"], "list_members")
+        self.assertEqual(r.get("domain"), "member")
+        self.assertEqual(len(r.get("rows") or []), 2)
+
+    def test_list_members_info_phrase_no_q_filter(self):
+        """'회원 정보를 가져와줘'에서 '정보를'을 검색어로 쓰지 않는다."""
+        sample = [
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "phone": "010", "created_at": "2026-01-01"},
+            {"id": "m2", "email": "b@x.com", "name": "김철수", "phone": "011", "created_at": "2026-01-02"},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_members",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "회원 정보를 가져와줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_members")
+        self.assertEqual(len(r.get("rows") or []), 2)
+        self.assertFalse((r.get("filters") or {}).get("q"))
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertFalse((call_filters or {}).get("q"))
+        self.assertNotIn("정보를", r.get("message", ""))
+
+    def test_list_members_search_keeps_real_q(self):
+        sample = [
+            {"id": "m1", "email": "a@x.com", "name": "홍길동", "phone": "010", "created_at": "2026-01-01"},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_members",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "회원 홍길동 찾아줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_members")
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("q"), "홍길동")
+
+    def test_list_orders_domain_read(self):
+        sample = [
+            {"id": "o1", "status": "paid", "customer_ref": "c1", "total": 1000, "created_at": "2026-01-01", "product_name": "윙스팬"},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter, "list_orders", return_value=(sample, {"http": "mock"})
+        ):
+            r = operator_agent.handle(self.db, "주문 현황 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_orders")
+        self.assertEqual(r.get("domain"), "order")
+        self.assertEqual(len(r.get("rows") or []), 1)
+
+    def test_list_inquiries_domain_read(self):
+        sample = [
+            {"id": "i1", "status": "open", "customer_ref": "c1", "body": "배송요", "created_at": "2026-01-01", "channel": "shop"},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter, "list_inquiries", return_value=(sample, {"http": "mock"})
+        ):
+            r = operator_agent.handle(self.db, "문의 목록 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_inquiries")
+        self.assertEqual(r.get("domain"), "inquiry")
+        self.assertEqual(len(r.get("rows") or []), 1)
 
     def test_inventory_is_read_branch(self):
         with self._offline():
@@ -534,7 +621,7 @@ class OperatorAgentTest(unittest.TestCase):
     def test_help_refusal_falls_back_to_playbook(self):
         with self._offline():
             with patch.object(
-                operator_agent,
+                operator_agent.agent,
                 "chat_text",
                 return_value="제공된 플레이북에는 구체적인 정보 목록이나 절차가 명시되어 있지 않습니다.",
             ):
