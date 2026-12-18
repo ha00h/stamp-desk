@@ -15,6 +15,7 @@ import type {
   ChatHistoryTurn,
   DraftField,
   InboxCard,
+  InquiryDraftContext,
   OperatorChatResult,
   OperatorDiff,
   OperatorDraft,
@@ -26,6 +27,38 @@ type WriteDraftState = {
   values: Record<string, string>
   fields: DraftField[]
   title: string
+  inquiry?: InquiryDraftContext | null
+}
+
+function inquiryContextFromRow(row: Record<string, unknown>): InquiryDraftContext {
+  return {
+    id: row.id != null ? String(row.id) : undefined,
+    title: row.title != null ? String(row.title) : '',
+    customer_ref: row.customer_ref != null ? String(row.customer_ref) : '',
+    created_at: row.created_at != null ? String(row.created_at) : '',
+    body: row.body != null ? String(row.body) : '',
+    status: row.status != null ? String(row.status) : '',
+    answer: row.answer != null ? String(row.answer) : '',
+  }
+}
+
+function canReplyInquiry(row: Record<string, unknown>): boolean {
+  const status = String(row.status || '').toLowerCase()
+  const answer = row.answer == null ? '' : String(row.answer).trim()
+  return status === 'open' && !answer
+}
+
+function formatInquiryTime(raw?: string) {
+  if (!raw) return '—'
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return raw
+  return d.toLocaleString('ko-KR', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
 }
 
 const DRAFT_TITLES: Record<string, string> = {
@@ -62,16 +95,36 @@ function mergeDraftFromServer(
   if (draft.intent === 'register_product' && !values.category) {
     values.category = values.category || '가족'
   }
+  const inquiry =
+    draft.inquiry ||
+    (draft.intent === 'answer_inquiry' ? prev?.inquiry : undefined) ||
+    null
   return {
     intent: draft.intent,
     values,
     fields,
     title: DRAFT_TITLES[draft.intent] || '쓰기 초안',
+    inquiry,
   }
 }
 
 function draftArgsFromValues(intent: string, values: Record<string, string>): Record<string, unknown> {
   const args: Record<string, unknown> = {}
+  if (intent === 'answer_inquiry') {
+    if (values.inquiry_id?.trim()) args.inquiry_id = values.inquiry_id.trim()
+    if (values.answer?.trim()) args.answer = values.answer.trim()
+    return args
+  }
+  if (intent === 'update_order_status') {
+    if (values.order_id?.trim()) args.order_id = values.order_id.trim()
+    if (values.status?.trim()) args.status = values.status.trim()
+    return args
+  }
+  if (intent === 'update_inquiry_status') {
+    if (values.inquiry_id?.trim()) args.inquiry_id = values.inquiry_id.trim()
+    if (values.status?.trim()) args.status = values.status.trim()
+    return args
+  }
   const name = (values.name || values.product_name || '').trim()
   if (name) {
     args.name = name
@@ -133,8 +186,8 @@ const HISTORY_MAX = 12
 const EXAMPLES = [
   '상품 등록하는 방법 알려줘',
   '상품 리스트 가져와',
-  '재고가 10개 미만인 상품의 이름만 알려줘',
-  '윙스팬 55000원 재고 10개로 등록해줘',
+  '답변이 필요한 문의 보여줘',
+  '정도윤 문의에 내일 입고 예정입니다 라고 답변해줘',
 ]
 
 function sleep(ms: number) {
@@ -228,16 +281,25 @@ function DomainTable({
   columns,
   highlight,
   domain,
+  onReplyInquiry,
 }: {
   rows: Record<string, unknown>[]
   columns?: string[]
   highlight?: 'low' | 'out'
   domain?: string
+  onReplyInquiry?: (row: Record<string, unknown>) => void
 }) {
   const cols =
     columns?.filter((c) => c !== 'id') ??
     (rows[0] ? Object.keys(rows[0]).filter((c) => c !== 'id') : [])
   const viewCols = cols.length ? cols : ['name']
+  const inquiryish =
+    domain === 'inquiry' ||
+    !!columns?.some((c) => c === 'title' || c === 'body' || c === 'answer') ||
+    (!!rows[0] &&
+      ('title' in rows[0] || 'body' in rows[0] || 'answer' in rows[0]))
+  // 문의 표에는 처리 열을 항상 노출 (콜백이 오면 버튼, 없으면 자리만)
+  const showReplyCol = inquiryish
 
   return (
     <table className="agent-product-table">
@@ -246,6 +308,7 @@ function DomainTable({
           {viewCols.map((c) => (
             <th key={c}>{colLabel(c, domain, columns)}</th>
           ))}
+          {showReplyCol ? <th>처리</th> : null}
         </tr>
       </thead>
       <tbody>
@@ -265,6 +328,21 @@ function DomainTable({
               {viewCols.map((c) => (
                 <td key={c}>{cellValue(c, p)}</td>
               ))}
+              {showReplyCol ? (
+                <td>
+                  {canReplyInquiry(p) && onReplyInquiry ? (
+                    <button
+                      type="button"
+                      className="agent-row-action"
+                      onClick={() => onReplyInquiry(p)}
+                    >
+                      답변 달기
+                    </button>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+              ) : null}
             </tr>
           )
         })}
@@ -484,7 +562,48 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   onRefreshRef.current = onRefresh
   const addMsgRef = useRef<(msg: string) => void>(() => {})
   const sideDraftRef = useRef<WriteDraftState | null>(null)
+  const lastInquiryRowsRef = useRef<Record<string, unknown>[]>([])
+  const openInquiryReplyRef = useRef<(row: Record<string, unknown>) => void>(() => {})
   if (writeDraft) sideDraftRef.current = writeDraft
+
+  function openInquiryReply(row: Record<string, unknown>, presetAnswer = '') {
+    const id = row.id != null ? String(row.id).trim() : ''
+    if (!id) {
+      add('문의 ID를 찾지 못했습니다.')
+      return
+    }
+    const inquiry = inquiryContextFromRow(row)
+    setWriteDraft({
+      intent: 'answer_inquiry',
+      title: DRAFT_TITLES.answer_inquiry,
+      fields: [
+        {
+          key: 'inquiry_id',
+          label: '문의 ID',
+          type: 'text',
+          required: true,
+        },
+        {
+          key: 'answer',
+          label: '답글',
+          type: 'textarea',
+          required: true,
+          placeholder: '고객에게 보낼 답글',
+        },
+      ],
+      values: {
+        inquiry_id: id,
+        answer: presetAnswer,
+      },
+      inquiry,
+    })
+    pendingRef.current = {
+      intent: 'answer_inquiry',
+      slots: { inquiry_id: id, answer: presetAnswer },
+      draft: true,
+    }
+  }
+  openInquiryReplyRef.current = openInquiryReply
 
   useEffect(() => {
     const end = logEndRef.current
@@ -795,7 +914,17 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
   function syncWriteDraft(r: OperatorChatResult) {
     if (r.draft && r.draft.intent) {
-      setWriteDraft((prev) => mergeDraftFromServer(prev, r.draft as OperatorDraft))
+      setWriteDraft((prev) => {
+        const next = mergeDraftFromServer(prev, r.draft as OperatorDraft)
+        if (next.intent === 'answer_inquiry' && !next.inquiry) {
+          const iid = (next.values.inquiry_id || '').trim()
+          const hit = iid
+            ? lastInquiryRowsRef.current.find((row) => String(row.id) === iid)
+            : undefined
+          if (hit) next.inquiry = inquiryContextFromRow(hit)
+        }
+        return next
+      })
       return
     }
     if (r.mode === 'ask' && r.intent && r.pending?.draft) {
@@ -805,6 +934,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           slots: (r.pending?.slots || {}) as Record<string, unknown>,
           missing: r.missing_slots || [],
           fields: prev?.fields || [],
+          inquiry: prev?.inquiry,
         }),
       )
     }
@@ -873,16 +1003,36 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           : r.products?.length
             ? (r.products as unknown as Record<string, unknown>[])
             : null)
+      const domain =
+        r.domain ||
+        (r.intent === 'inventory' || r.intent?.includes('product')
+          ? 'product'
+          : r.intent?.includes('inquir')
+            ? 'inquiry'
+            : undefined)
+      const inquiryTable =
+        domain === 'inquiry' ||
+        !!r.columns?.some((c) => c === 'title' || c === 'body' || c === 'answer') ||
+        (!!rows?.[0] &&
+          ('title' in rows[0] || 'body' in rows[0] || 'answer' in rows[0]))
+      if (inquiryTable && rows?.length) {
+        lastInquiryRowsRef.current = rows
+      }
       const table = rows?.length ? (
         <DomainTable
           rows={rows}
           columns={r.columns}
-          domain={r.domain || (r.intent === 'inventory' || r.intent?.includes('product') ? 'product' : undefined)}
+          domain={domain || (inquiryTable ? 'inquiry' : undefined)}
           highlight={r.intent === 'inventory' ? 'low' : undefined}
+          onReplyInquiry={
+            inquiryTable
+              ? (row) => openInquiryReplyRef.current(row)
+              : undefined
+          }
         />
       ) : null
       const countNote = rows?.length
-        ? ` (${r.domain === 'product' || !r.domain ? '상품' : r.domain} ${rows.length}건)`
+        ? ` (${domain === 'product' || !domain ? '상품' : domain === 'inquiry' ? '문의' : domain} ${rows.length}건)`
         : ''
       pushHistory('assistant', msg + countNote)
       await typewriterInto(
@@ -899,13 +1049,28 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     if (r.mode === 'ask' || !r.ok) {
       pendingRef.current = r.pending ?? null
+      if (r.domain === 'inquiry' && r.rows?.length) {
+        lastInquiryRowsRef.current = r.rows
+      }
       syncWriteDraft(r)
+      const askTable =
+        r.domain === 'inquiry' && r.rows?.length ? (
+          <DomainTable
+            rows={r.rows}
+            columns={r.columns}
+            domain="inquiry"
+            onReplyInquiry={(row) => openInquiryReplyRef.current(row)}
+          />
+        ) : null
       const msg = r.message || '요청을 이해하지 못했습니다. 다시 말씀해 주세요.'
       pushHistory('assistant', msg)
       await typewriterInto(
         loadingId,
         msg,
-        <ThinkBlock think={r.think} trace={r.trace} />,
+        <>
+          <ThinkBlock think={r.think} trace={r.trace} />
+          {askTable}
+        </>,
         34,
       )
       return
@@ -1126,11 +1291,15 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const empty = log.length === 0
   const panelDraft = writeDraft || (sideMounted ? sideDraftRef.current : null)
   const canSubmitDraft = !!writeDraft && draftReady(writeDraft)
+  const isInquiryDraft = panelDraft?.intent === 'answer_inquiry'
+  const inquiryMeta = panelDraft?.inquiry
 
   return (
     <div
       ref={shellRef}
-      className={`agent-shell${sideMounted || sideOpen ? ' with-side' : ''}`}
+      className={`agent-shell${sideMounted || sideOpen ? ' with-side' : ''}${
+        isInquiryDraft ? ' inquiry-side' : ''
+      }`}
     >
       <div className="agent-main">
         <div className="agent-log">
@@ -1230,57 +1399,121 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       </div>
 
       {sideMounted && panelDraft ? (
-        <div className={`agent-side${sideOpen ? ' open' : ''}`} aria-hidden={!sideOpen}>
-          <div className="agent-register-card">
-            <h3>{panelDraft.title}</h3>
-            <p className="hint">
-              채팅으로 말한 값이 카드에 반영됩니다. 빈칸을 채운 뒤 생성하면 승인 카드가 열립니다.
-            </p>
-            {panelDraft.fields.map((f) => {
-              const val = panelDraft.values[f.key] ?? ''
-              const isNum = f.type === 'number'
-              return (
-                <div className="agent-register-field" key={f.key}>
-                  <label htmlFor={`draft-${f.key}`}>
-                    {f.label}
-                    {f.required ? '' : ' (선택)'}
-                  </label>
-                  <input
-                    id={`draft-${f.key}`}
-                    className={val ? '' : 'empty'}
-                    inputMode={isNum ? 'numeric' : undefined}
-                    value={val}
-                    disabled={busy || !writeDraft}
-                    placeholder={f.placeholder || ''}
-                    onChange={(e) => {
-                      if (!writeDraft) return
-                      const raw = e.target.value
-                      const next = isNum
-                        ? raw.replace(/[^\d+-]/g, '')
-                        : raw
-                      setWriteDraft({
-                        ...writeDraft,
-                        values: { ...writeDraft.values, [f.key]: next },
-                      })
-                    }}
-                  />
+        <div
+          className={`agent-side${sideOpen ? ' open' : ''}${
+            isInquiryDraft ? ' inquiry-mode' : ''
+          }`}
+          aria-hidden={!sideOpen}
+        >
+          {isInquiryDraft ? (
+            <div className="agent-inquiry-card">
+              <h3>문의 답변</h3>
+              <div className="agent-inquiry-meta">
+                <div className="agent-inquiry-title">
+                  {inquiryMeta?.title?.trim() || '제목 없음'}
                 </div>
-              )
-            })}
-            <div className="agent-register-actions">
-              <button type="button" disabled={busy || !writeDraft} onClick={cancelWriteDraft}>
-                취소
-              </button>
-              <button
-                type="button"
-                className="create"
-                disabled={busy || !canSubmitDraft}
-                onClick={() => void submitWriteDraftCard()}
-              >
-                생성
-              </button>
+                <div className="agent-inquiry-sub">
+                  <span>{inquiryMeta?.customer_ref?.trim() || '이름 없음'}</span>
+                  <span>{formatInquiryTime(inquiryMeta?.created_at)}</span>
+                </div>
+              </div>
+              <div className="agent-inquiry-body">
+                {inquiryMeta?.body?.trim() || '내용 없음'}
+              </div>
+              <div className="agent-inquiry-answer">
+                <label htmlFor="draft-answer">답변</label>
+                <textarea
+                  id="draft-answer"
+                  className={panelDraft.values.answer ? '' : 'empty'}
+                  value={panelDraft.values.answer ?? ''}
+                  disabled={busy || !writeDraft}
+                  placeholder="고객에게 보낼 답글을 작성하세요"
+                  onChange={(e) => {
+                    if (!writeDraft) return
+                    setWriteDraft({
+                      ...writeDraft,
+                      values: { ...writeDraft.values, answer: e.target.value },
+                    })
+                  }}
+                />
+              </div>
+              <div className="agent-register-actions">
+                <button type="button" disabled={busy || !writeDraft} onClick={cancelWriteDraft}>
+                  취소
+                </button>
+                <button
+                  type="button"
+                  className="create"
+                  disabled={busy || !canSubmitDraft}
+                  onClick={() => void submitWriteDraftCard()}
+                >
+                  답변달기
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="agent-register-card">
+              <h3>{panelDraft.title}</h3>
+              <p className="hint">
+                채팅으로 말한 값이 카드에 반영됩니다. 빈칸을 채운 뒤 생성하면 승인 카드가 열립니다.
+              </p>
+              {panelDraft.fields.map((f) => {
+                const val = panelDraft.values[f.key] ?? ''
+                const isNum = f.type === 'number'
+                const isArea = f.type === 'textarea' || f.key === 'answer'
+                const onVal = (raw: string) => {
+                  if (!writeDraft) return
+                  const next = isNum ? raw.replace(/[^\d+-]/g, '') : raw
+                  setWriteDraft({
+                    ...writeDraft,
+                    values: { ...writeDraft.values, [f.key]: next },
+                  })
+                }
+                return (
+                  <div className="agent-register-field" key={f.key}>
+                    <label htmlFor={`draft-${f.key}`}>
+                      {f.label}
+                      {f.required ? '' : ' (선택)'}
+                    </label>
+                    {isArea ? (
+                      <textarea
+                        id={`draft-${f.key}`}
+                        className={val ? '' : 'empty'}
+                        rows={4}
+                        value={val}
+                        disabled={busy || !writeDraft}
+                        placeholder={f.placeholder || ''}
+                        onChange={(e) => onVal(e.target.value)}
+                      />
+                    ) : (
+                      <input
+                        id={`draft-${f.key}`}
+                        className={val ? '' : 'empty'}
+                        inputMode={isNum ? 'numeric' : undefined}
+                        value={val}
+                        disabled={busy || !writeDraft}
+                        placeholder={f.placeholder || ''}
+                        onChange={(e) => onVal(e.target.value)}
+                      />
+                    )}
+                  </div>
+                )
+              })}
+              <div className="agent-register-actions">
+                <button type="button" disabled={busy || !writeDraft} onClick={cancelWriteDraft}>
+                  취소
+                </button>
+                <button
+                  type="button"
+                  className="create"
+                  disabled={busy || !canSubmitDraft}
+                  onClick={() => void submitWriteDraftCard()}
+                >
+                  생성
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
     </div>

@@ -48,7 +48,11 @@ COLUMN_ALIASES = {
 
 
 def columns_hint_from_text(domain: str, text: str) -> list:
-    """'이메일만', '상태와 금액만' 같은 문구에서 컬럼 힌트 추출."""
+    """'이메일만', '상태와 금액만' 같은 문구에서 컬럼 힌트 추출.
+
+    문의의 '답변이 필요한…'처럼 필터 문맥의 단어는 컬럼으로 좁히지 않는다.
+    문의 도메인은 '만/컬럼/항목/필드'가 있을 때만 프로젝션한다.
+    """
     t = text or ""
     if not t:
         return []
@@ -59,13 +63,16 @@ def columns_hint_from_text(domain: str, text: str) -> list:
             hits.append(col)
     if not hits:
         return []
-    # 부분 컬럼 요청 뉘앙스
-    if not any(k in t for k in ("만", "컬럼", "항목", "필드", "만 보여", "만 알려")):
-        # 단일 명확 요청: "회원 이메일 목록"
-        if len(hits) == 1 and any(k in t for k in ("목록", "리스트", "보여", "알려", "가져와")):
-            return hits
+    explicit = any(k in t for k in ("만", "컬럼", "항목", "필드", "만 보여", "만 알려"))
+    if explicit:
+        return hits
+    # 문의: '답변/상태'는 필터 단어로 자주 쓰이므로 기본 select 유지
+    if domain == "inquiry":
         return []
-    return hits
+    # 그 외: 단일 명확 요청만 — "회원 이메일 목록"
+    if len(hits) == 1 and any(k in t for k in ("목록", "리스트", "보여", "알려", "가져와")):
+        return hits
+    return []
 
 
 def resolve_columns(domain: str, slots: Optional[dict], text: str, normalize_fn, defaults) -> list:

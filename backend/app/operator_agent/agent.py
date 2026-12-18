@@ -489,35 +489,41 @@ def _rule_intent(text: str, products) -> Optional[str]:
         or re.search(r"[가-힣A-Za-z0-9]{2,}\s*의\s*.{0,16}주문", t)
     ):
         return "list_orders"
+    # 답글/답변 쓰기 — 목록 조회보다 먼저 (「답글」만으로 list에 빨려가지 않게)
+    if ("문의" in t or "상담" in t) and any(
+        k in t
+        for k in (
+            "답변해", "답장해", "회신해", "답글 달", "답글달", "답변 남",
+            "라고 답", "이라고 답", "답변을 달", "답글을 달",
+        )
+    ) and not any(k in t for k in ("방법", "어떻게", "답변완료", "미답변", "답변이 필요", "답글이 필요")):
+        return "answer_inquiry"
+    if (
+        ("문의" in t or "상담" in t)
+        and any(k in t for k in ("답변", "답장", "회신", "답글"))
+        and re.search(r"(답변|답장|회신|답글).{0,8}(해|달|남겨|작성)", t)
+        and not any(
+            k in t
+            for k in (
+                "방법", "어떻게", "답변완료", "미답변", "답변이 필요",
+                "목록", "리스트", "현황", "보여", "알려", "조회", "가져와",
+            )
+        )
+    ):
+        return "answer_inquiry"
     if ("문의" in t or "상담" in t or "게시판" in t) and (
         any(
             k in t
             for k in (
                 "목록", "리스트", "현황", "보여", "알려", "조회", "가져와",
-                "대기", "미답변", "답변완료", "답글", "게시", "필요", "있어",
+                "대기", "미답변", "답변완료", "게시", "필요", "있어",
             )
         )
         or re.search(r"[가-힣A-Za-z0-9]{2,}\s*의\s*.{0,16}문의", t)
         or re.search(r"답변(?:이|을|가)?\s*필요|답글(?:이|을|가)?\s*필요", t)
+        or re.search(r"답글\s*(?:있|없)", t)
     ):
         return "list_inquiries"
-    # 답변 쓰기 — '답변완료 문의 목록' 같은 조회와 구분
-    if ("문의" in t or "상담" in t) and any(
-        k in t for k in ("답변해", "답장해", "회신해", "답변 남", "답변을")
-    ) and not any(k in t for k in ("방법", "어떻게", "답변완료", "미답변")):
-        return "answer_inquiry"
-    if (
-        ("문의" in t or "상담" in t)
-        and any(k in t for k in ("답변", "답장", "회신"))
-        and not any(
-            k in t
-            for k in (
-                "방법", "어떻게", "답변완료", "미답변",
-                "목록", "리스트", "현황", "보여", "알려", "조회", "가져와",
-            )
-        )
-    ):
-        return "answer_inquiry"
     # 가격 필터 조회: "50000원 보다 비싼 상품만 보여줘"
     if re.search(r"\d[\d,]*\s*원", t) and any(
         k in t for k in ("이상", "이하", "보다 비", "보다 싼", "초과", "미만", "비싼", "싼 ")
@@ -743,9 +749,9 @@ def _draft_fields(intent: str) -> list:
     if intent == "answer_inquiry":
         return [
             {"key": "inquiry_id", "label": "문의 ID", "type": "text", "required": True,
-             "placeholder": "문의 식별자"},
-            {"key": "answer", "label": "답변", "type": "text", "required": True,
-             "placeholder": "고객에게 보낼 답변"},
+             "placeholder": "문의 식별자 (고객명으로도 찾을 수 있음)"},
+            {"key": "answer", "label": "답글", "type": "textarea", "required": True,
+             "placeholder": "고객에게 보낼 답글"},
         ]
     if intent == "update_order_status":
         return [
@@ -792,15 +798,47 @@ def _draft_slot_values(intent: str, args: dict, slots: Optional[dict] = None) ->
     return out
 
 
-def _build_draft(intent: str, args: dict, slots: Optional[dict] = None,
-                 missing: Optional[list] = None) -> dict:
-    miss = missing if missing is not None else _missing_slot_keys(intent, args)
+def _inquiry_draft_context(inquiry_row: Optional[dict] = None,
+                           inquiry_id: Optional[str] = None) -> Optional[dict]:
+    """Right-panel 문의 카드용 요약(제목·이름·시간·본문)."""
+    row = inquiry_row
+    iid = (inquiry_id or (row or {}).get("id") or "").strip()
+    if not row and iid:
+        try:
+            row, _meta = adapter.get_inquiry(iid)
+        except adapter.AdapterError:
+            row = None
+    if not row:
+        return None
     return {
+        "id": row.get("id") or iid,
+        "title": row.get("title") or "",
+        "customer_ref": row.get("customer_ref") or "",
+        "created_at": row.get("created_at") or "",
+        "body": row.get("body") or "",
+        "status": row.get("status") or "",
+        "answer": row.get("answer") or "",
+    }
+
+
+def _build_draft(intent: str, args: dict, slots: Optional[dict] = None,
+                 missing: Optional[list] = None,
+                 inquiry_row: Optional[dict] = None) -> dict:
+    miss = missing if missing is not None else _missing_slot_keys(intent, args)
+    draft = {
         "intent": intent,
         "slots": _draft_slot_values(intent, args, slots),
         "missing": miss,
         "fields": _draft_fields(intent),
     }
+    if intent == "answer_inquiry":
+        ctx = _inquiry_draft_context(
+            inquiry_row,
+            (args or {}).get("inquiry_id") or (slots or {}).get("inquiry_id"),
+        )
+        if ctx:
+            draft["inquiry"] = ctx
+    return draft
 
 
 def _draft_ask_message(intent: str, args: dict, missing: list) -> str:
@@ -811,6 +849,9 @@ def _draft_ask_message(intent: str, args: dict, missing: list) -> str:
         "adjust_stock": "재고 조정",
         "hide_product": "상품 비공개",
         "delete_product": "상품 삭제",
+        "answer_inquiry": "문의 답글",
+        "update_order_status": "주문 상태",
+        "update_inquiry_status": "문의 상태",
     }
     title = labels.get(intent, "요청")
     known = []
@@ -823,7 +864,23 @@ def _draft_ask_message(intent: str, args: dict, missing: list) -> str:
         known.append(f"재고 {slots['stock']}개")
     if slots.get("delta"):
         known.append(f"증감 {slots['delta']}")
+    if slots.get("inquiry_id"):
+        known.append(f"문의 {slots['inquiry_id'][:8]}…")
+    if slots.get("answer"):
+        known.append("답글 본문")
     head = f"{', '.join(known)}까지 반영했어요. " if known else ""
+    if intent == "answer_inquiry":
+        if missing:
+            miss_labels = [_SLOT_LABELS.get(m, m) for m in missing]
+            return (
+                f"{head}문의 답글 초안을 오른쪽 카드에 열었습니다. "
+                f"아직 필요한 항목: {', '.join(miss_labels)}. "
+                "카드에서 확인·보완한 뒤 답변달기를 눌러 주세요."
+            )
+        return (
+            f"{head}문의 답글 초안을 오른쪽 카드에 열었습니다. "
+            "내용을 확인한 뒤 답변달기를 누르면 승인 카드가 열립니다."
+        )
     if missing:
         miss_labels = [_SLOT_LABELS.get(m, m) for m in missing]
         return (
@@ -1390,12 +1447,52 @@ def _resolve_name_suggest(text: str, suggest: dict) -> Optional[str]:
 
 def _build_changes(db, intent: str, args: dict):
     """Only the fields the request actually touches — before → after."""
-    lookup = args.get("product_name") or args.get("name") or ""
-    current = _find_product(db, lookup)
     changes = []
 
     def add(field, label, before, after):
         changes.append({"field": field, "label": label, "before": before, "after": after})
+
+    # --- 문의/주문 쓰기: 상품 카탈로그를 보지 않음 ---
+    if intent == "answer_inquiry":
+        # inquiry_id는 대상 식별자일 뿐 — 변경 행에 넣지 않음 (헤더 subject로만 표시)
+        iid = (args.get("inquiry_id") or "").strip()
+        answer = (args.get("answer") or "").strip()
+        before_ans = None
+        subject = iid or "문의"
+        if iid:
+            try:
+                row, _meta = adapter.get_inquiry(iid)
+                before_ans = (row or {}).get("answer")
+                who = (row or {}).get("customer_ref") or ""
+                title = (row or {}).get("title") or ""
+                if who or title:
+                    subject = f"{who} · {title}".strip(" ·")
+            except adapter.AdapterError:
+                pass
+        add("answer", "답글", before_ans or "(없음)", answer or None)
+        return {"product": subject, "action": "문의 답글", "changes": changes}
+
+    if intent == "update_order_status":
+        add("order_id", "주문", None, args.get("order_id"))
+        add("status", "상태", None, args.get("status"))
+        return {
+            "product": args.get("order_id") or "주문",
+            "action": "주문 상태 변경",
+            "changes": changes,
+        }
+
+    if intent == "update_inquiry_status":
+        add("inquiry_id", "문의", None, args.get("inquiry_id"))
+        add("status", "상태", None, args.get("status"))
+        return {
+            "product": args.get("inquiry_id") or "문의",
+            "action": "문의 상태 변경",
+            "changes": changes,
+        }
+
+    # --- 상품 쓰기 ---
+    lookup = args.get("product_name") or args.get("name") or ""
+    current = _find_product(db, lookup)
 
     if intent == "register_product":
         add("name", "상품명", None, args.get("name"))
@@ -1407,7 +1504,7 @@ def _build_changes(db, intent: str, args: dict):
             add("description", "설명", None, args.get("description"))
         return {"product": args.get("name"), "action": "신규 등록", "changes": changes}
 
-    if not current and intent != "register_product":
+    if not current:
         return {
             "product": lookup,
             "action": intent,
@@ -1442,20 +1539,7 @@ def _build_changes(db, intent: str, args: dict):
         add("existence", "상품", current["name"], "삭제")
         return {"product": current["name"], "action": "상품 삭제", "changes": changes}
 
-    if intent == "answer_inquiry":
-        add("inquiry_id", "문의", None, args.get("inquiry_id"))
-        add("answer", "답변", None, args.get("answer"))
-        return {"product": args.get("inquiry_id") or "문의", "action": "문의 답변", "changes": changes}
-    if intent == "update_order_status":
-        add("order_id", "주문", None, args.get("order_id"))
-        add("status", "상태", None, args.get("status"))
-        return {"product": args.get("order_id") or "주문", "action": "주문 상태 변경", "changes": changes}
-    if intent == "update_inquiry_status":
-        add("inquiry_id", "문의", None, args.get("inquiry_id"))
-        add("status", "상태", None, args.get("status"))
-        return {"product": args.get("inquiry_id") or "문의", "action": "문의 상태 변경", "changes": changes}
-
-    return {"product": name, "action": intent, "changes": changes}
+    return {"product": lookup or intent, "action": intent, "changes": changes}
 
 
 def _rule_slots(text: str, products) -> dict:
@@ -1679,20 +1763,52 @@ def _rule_slots(text: str, products) -> dict:
     )
     if st and not out.get("status"):
         out["status"] = st.group(1)
-    # 쓰기용 답변 본문 — '답변이 필요/답변완료/목록' 조회 문장은 제외
-    if any(k in text for k in ("답변", "답장", "회신")) and not any(
-        k in text
-        for k in (
-            "답변완료", "미답변", "목록", "리스트", "보여줘", "현황",
-            "답변이 필요", "답변 필요", "답글이 필요", "답글 필요",
+    # 쓰기용 답글 본문 — '답변이 필요/답변완료/목록' 조회 문장은 제외
+    if (
+        any(k in text for k in ("답변", "답장", "회신", "답글"))
+        and not any(
+            k in text
+            for k in (
+                "답변완료", "미답변", "목록", "리스트", "보여줘", "현황",
+                "답변이 필요", "답변 필요", "답글이 필요", "답글 필요",
+            )
         )
-    ) and not re.search(r"답변(?:이|을|가)?\s*필요|답글(?:이|을|가)?\s*필요", text):
-        ans = re.search(
-            r"(?:답변|답장|회신)\s*(?:은|는|을|를|:)\s*[「\"']?(.+?)[」\"']?\s*$",
+        and not re.search(r"답변(?:이|을|가)?\s*필요|답글(?:이|을|가)?\s*필요", text)
+    ):
+        ans = (
+            re.search(
+                r"[「\"'](.+?)[」\"']\s*(?:라고|이라고)\s*(?:답변|답장|회신|답글)",
+                text,
+            )
+            or re.search(
+                r"(.+?)\s*(?:라고|이라고)\s*(?:답변|답장|회신|답글)",
+                text,
+            )
+            or re.search(
+                r"(?:답변|답장|회신|답글)\s*(?:은|는|을|를|:)\s*[「\"']?(.+?)[」\"']?\s*$",
+                text,
+            )
+        )
+        if ans:
+            body = ans.group(1).strip()
+            # "정도윤 문의에 … 라고 답변" → 앞쪽 대상 구문 제거
+            body = re.sub(
+                r"^.*?(?:문의|상담)(?:에|을|를|한)?\s*",
+                "",
+                body,
+            ).strip()
+            if len(body) >= 2 and body not in INQUIRY_Q_STOP:
+                out["answer"] = body
+        # 답글 대상 고객명: "정도윤 문의에 … 답변"
+        who = re.search(
+            r"([가-힣A-Za-z0-9@._\-]{2,})\s*(?:님)?\s*(?:의\s*)?(?:문의|상담)",
             text,
         )
-        if ans and len(ans.group(1).strip()) >= 2:
-            out["answer"] = ans.group(1).strip()
+        if who:
+            token = _sanitize_inquiry_q(who.group(1))
+            if token:
+                out["inquiry_q"] = token
+
 
     # 공개/비공개 목록 필터 (쓰기 '비공개로'와 구분)
     if re.search(r"(비공개|숨긴|숨김)\s*(상품|목록|리스트|만)|비공개\s*만|숨긴\s*것만", text):
@@ -2750,6 +2866,78 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
         )
 
     if intent in WRITE_INTENTS:
+        inquiry_hit = None
+        if intent == "answer_inquiry":
+            from .domains import inquiry as inquiry_domain
+            resolved_id, cand_rows, inquiry_hit = inquiry_domain.resolve_for_answer(
+                out, think
+            )
+            if resolved_id:
+                out["inquiry_id"] = resolved_id
+                think.append(f"답글 대상 문의 확정: {resolved_id}")
+            elif cand_rows:
+                think.append(f"답글 대상 후보 {len(cand_rows)}건 → 선택 요청")
+                lines = []
+                for r in cand_rows[:5]:
+                    lines.append(
+                        f"- {r.get('id')}: {r.get('customer_ref') or '?'} · "
+                        f"{r.get('title') or '(제목 없음)'}"
+                    )
+                miss = ["inquiry_id"] + (
+                    ["answer"] if not (out.get("answer") or "").strip() else []
+                )
+                draft = _build_draft(
+                    intent,
+                    _write_args(intent, out, image_url),
+                    out,
+                    miss,
+                )
+                return _with_meta(
+                    {
+                        "ok": False,
+                        "mode": "ask",
+                        "intent": intent,
+                        "message": (
+                            "같은 조건의 미답변 문의가 여러 건입니다. "
+                            "목록에서 답변 달기를 누르거나 문의 ID를 알려 주세요.\n"
+                            + "\n".join(lines)
+                        ),
+                        "rows": cand_rows,
+                        "columns": list(adapter.INQUIRY_COLUMNS),
+                        "domain": "inquiry",
+                        "draft": draft,
+                        "pending": {"intent": intent, "slots": out, "draft": True},
+                    },
+                    source,
+                    think,
+                    "agent-ask",
+                    intent,
+                    "ask — answer_inquiry 대상 문의 선택",
+                )
+            # 채팅으로는 승인안을 바로 만들지 않고, 오른쪽 문의 카드 → 답변달기만 허용
+            args = _write_args(intent, out, image_url)
+            missing = _missing_slot_keys(intent, args)
+            think.append(f"쓰기 인자: {_slot_summary(args)}")
+            if missing:
+                think.append(f"부족한 슬롯: {', '.join(missing)}")
+            else:
+                think.append("문의 답글 초안 카드 오픈 (승인안은 답변달기 후)")
+            payload = _ask_payload(intent, text, args, out, missing)
+            payload["draft"] = _build_draft(
+                intent, args, out, missing, inquiry_row=inquiry_hit
+            )
+            return _with_meta(
+                payload,
+                source,
+                think,
+                "agent-ask",
+                intent,
+                (
+                    f"ask — answer_inquiry 슬롯 부족 ({', '.join(missing)})"
+                    if missing
+                    else "ask — answer_inquiry 초안 카드"
+                ),
+            )
         args = _write_args(intent, out, image_url)
         think.append(f"쓰기 인자: {_slot_summary(args)}")
         missing = _missing_slot_keys(intent, args)

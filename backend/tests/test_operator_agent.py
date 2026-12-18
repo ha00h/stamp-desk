@@ -541,6 +541,80 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertFalse(inquiries.is_open(empty_answered))  # status=answered 우선
         self.assertTrue(inquiries.is_answered(empty_answered))
 
+    def test_answer_inquiry_opens_draft_with_resolved_id(self):
+        """고객명+답글 본문 → inquiry_id 해석 후 답글 초안 카드."""
+        open_row = {
+            "id": "inq-open-1",
+            "status": "open",
+            "customer_ref": "정도윤",
+            "title": "신작 입고",
+            "body": "일정요",
+            "answer": None,
+            "created_at": "2026-01-01",
+        }
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_inquiries",
+            return_value=([open_row], {"http": "mock"}),
+        ):
+            r = operator_agent.handle(
+                self.db,
+                "정도윤 문의에 내일 입고 예정입니다 라고 답변해줘",
+            )
+        self.assertEqual(r["intent"], "answer_inquiry")
+        self.assertEqual(r["mode"], "ask")
+        self.assertTrue(r.get("draft"))
+        self.assertEqual(r["draft"]["intent"], "answer_inquiry")
+        self.assertEqual(r["draft"]["slots"].get("inquiry_id"), "inq-open-1")
+        self.assertEqual(r["draft"]["slots"].get("answer"), "내일 입고 예정입니다")
+        inq = r["draft"].get("inquiry") or {}
+        self.assertEqual(inq.get("title"), "신작 입고")
+        self.assertEqual(inq.get("customer_ref"), "정도윤")
+
+    def test_answer_inquiry_diff_is_not_product_warning(self):
+        """문의 답글 승인 카드에 상품 미발견 경고가 뜨지 않는다."""
+        open_row = {
+            "id": "inq-open-1",
+            "status": "open",
+            "customer_ref": "정도윤",
+            "title": "신작 입고",
+            "body": "일정요",
+            "answer": None,
+            "created_at": "2026-01-01",
+        }
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_inquiries",
+            return_value=([open_row], {"http": "mock"}),
+        ), patch.object(
+            operator_agent.agent.adapter,
+            "get_inquiry",
+            return_value=(open_row, {"http": "mock"}),
+        ):
+            r = operator_agent.handle(
+                self.db,
+                "정도윤 문의에 내일 입고 예정입니다 라고 답변해줘",
+            )
+            if r["mode"] == "ask" and r.get("draft"):
+                r = operator_agent.create_write_plan(
+                    self.db,
+                    "answer_inquiry",
+                    {
+                        "inquiry_id": "inq-open-1",
+                        "answer": "내일 입고 예정입니다",
+                    },
+                )
+        self.assertEqual(r["mode"], "write")
+        self.assertEqual(r["intent"], "answer_inquiry")
+        diff = r.get("diff") or {}
+        self.assertFalse(diff.get("warning"))
+        labels = [c.get("label") for c in (diff.get("changes") or [])]
+        fields = [c.get("field") for c in (diff.get("changes") or [])]
+        self.assertIn("답글", labels)
+        self.assertNotIn("문의", labels)  # ID는 변경 항목이 아님 (헤더에만)
+        self.assertNotIn("inquiry_id", fields)
+        self.assertNotIn("상품", (diff.get("warning") or ""))
+
     def test_list_inquiries_needs_reply_no_q_or_answer_slot(self):
         """'답변이 필요한 문의 글이 있어?' → open/has_answer만, inquiry_q·answer 없음."""
         sample = [
@@ -572,6 +646,35 @@ class OperatorAgentTest(unittest.TestCase):
         slots_line = next((x for x in (r.get("think") or []) if "슬롯" in str(x) and "도메인 조회" in str(x)), "")
         self.assertNotIn("inquiry_q=", slots_line)
         self.assertNotIn("answer=", slots_line.replace("has_answer=", ""))
+
+    def test_list_inquiries_needs_reply_uses_default_columns(self):
+        """'답변이 필요한 문의 보여줘' → answer만 고르지 않고 기본 컬럼."""
+        sample = [
+            {
+                "id": "i1",
+                "status": "open",
+                "customer_ref": "정도윤",
+                "title": "신작",
+                "body": "일정요",
+                "answer": None,
+                "created_at": "2026-01-01",
+            },
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_inquiries",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "답변이 필요한 문의 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_inquiries")
+        cols = list(mock_list.call_args.args[1]) if len(mock_list.call_args.args) > 1 else []
+        # '답변'이 컬럼 힌트로 잡히면 id,answer만 나옴 — 기본 select여야 함
+        self.assertIn("title", cols)
+        self.assertIn("customer_ref", cols)
+        self.assertIn("status", cols)
+        self.assertNotEqual(cols, ["id", "answer"])
+        self.assertIn("title", r.get("columns") or [])
 
     def test_inventory_is_read_branch(self):
         with self._offline():

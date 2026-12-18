@@ -1,5 +1,5 @@
 """Inquiry domain — list/get + answer/status write intents."""
-from typing import Optional
+from typing import List, Optional, Tuple
 
 from ... import adapter
 from ._util import ask, fail, inquiry_filters_from_slots, ok_list, resolve_columns
@@ -8,6 +8,44 @@ READ_INTENTS = ("list_inquiries", "get_inquiry")
 WRITE_INTENTS = ("answer_inquiry", "update_inquiry_status")
 DOMAIN = "inquiry"
 LABEL = "문의"
+
+
+def resolve_for_answer(
+    slots: Optional[dict] = None,
+    think: Optional[list] = None,
+) -> Tuple[str, List[dict], Optional[dict]]:
+    """inquiry_id가 없으면 고객명/검색어로 미답변 문의 1건을 고른다.
+
+    Returns (inquiry_id, candidates, hit_row).
+    id가 확정되면 candidates는 [] 이고 hit_row는 검색으로 찾은 행(있을 때).
+    여러 건이면 id="" 와 후보 목록.
+    """
+    slots = slots or {}
+    iid = (slots.get("inquiry_id") or "").strip()
+    if iid:
+        return iid, [], None
+    q = (
+        slots.get("inquiry_q")
+        or slots.get("customer_ref")
+        or slots.get("q")
+        or ""
+    ).strip()
+    if not q:
+        return "", [], None
+    try:
+        rows, _meta = adapter.list_inquiries(
+            {"q": q, "status": "open", "has_answer": False},
+            adapter.inquiries.DEFAULT_LIST_COLUMNS,
+        )
+    except adapter.AdapterError as e:
+        if think is not None:
+            think.append(f"문의 대상 검색 실패: {e}")
+        return "", [], None
+    if think is not None:
+        think.append(f"답글 대상 검색 q={q!r} → {len(rows)}건")
+    if len(rows) == 1:
+        return str(rows[0].get("id") or ""), [], rows[0]
+    return "", rows, None
 
 
 def read_list(

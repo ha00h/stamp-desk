@@ -88,11 +88,22 @@ export type DraftField = {
   hint?: string
 }
 
+export type InquiryDraftContext = {
+  id?: string
+  title?: string
+  customer_ref?: string
+  created_at?: string
+  body?: string
+  status?: string
+  answer?: string
+}
+
 export type OperatorDraft = {
   intent: string
   slots: Record<string, unknown>
   missing: string[]
   fields: DraftField[]
+  inquiry?: InquiryDraftContext | null
 }
 
 export type OperatorRequestBody = {
