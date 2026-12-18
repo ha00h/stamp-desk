@@ -1431,13 +1431,6 @@ def _with_meta(result: dict, source: str, think: list, branch: str, intent: str,
 
 
 def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
-    iid = uid()
-    db.execute(
-        "INSERT INTO inquiry VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (iid, TENANT, "operator", "operator", text, "ops", None,
-         "received", None, now(), now()),
-    )
-    doc = db.one("SELECT id FROM document LIMIT 1")
     diff = _build_changes(db, intent, args)
     think.append(
         "변경 미리보기: "
@@ -1445,6 +1438,43 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
             f"{c['label']} {c['before']}→{c['after']}" for c in diff.get("changes", [])
         ) or "(없음)")
     )
+    # Missing product / nothing to change → clarify, never mint an approval card
+    if intent != "register_product" and (
+        diff.get("warning") or not (diff.get("changes") or [])
+    ):
+        lookup = args.get("product_name") or args.get("name") or ""
+        catalog = [p["name"] for p in _known_products(db)]
+        sample = ", ".join(catalog[:6]) if catalog else "(목록 없음)"
+        think.append(f"상품 미발견/변경 없음 → 승인 카드 생략 ({lookup})")
+        msg = (
+            f"'{lookup}' 상품을 찾지 못해 변경안을 만들지 않았습니다. "
+            f"상품명을 확인해 다시 요청해 주세요."
+            + (f" 등록된 예: {sample}" if catalog else "")
+        )
+        return _with_meta(
+            {
+                "ok": False,
+                "mode": "ask",
+                "intent": intent,
+                "message": msg,
+                "args": args,
+                "diff": diff,
+                "pending": None,
+            },
+            source,
+            think,
+            "agent-ask",
+            intent,
+            f"ask — {intent} 대상 상품 없음 (승인 카드 없음)",
+        )
+
+    iid = uid()
+    db.execute(
+        "INSERT INTO inquiry VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (iid, TENANT, "operator", "operator", text, "ops", None,
+         "received", None, now(), now()),
+    )
+    doc = db.one("SELECT id FROM document LIMIT 1")
     plan = service.create_plan(
         db,
         iid,

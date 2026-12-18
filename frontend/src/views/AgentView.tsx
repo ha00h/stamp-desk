@@ -208,11 +208,13 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     id: string,
     full: string,
     after?: ReactNode,
-    msPerChar = 18,
+    msPerChar = 36,
   ) {
     let shown = ''
-    for (const ch of full) {
-      shown += ch
+    // Reveal in small groups so Korean reads smoothly but not all at once
+    const step = 1
+    for (let i = 0; i < full.length; i += step) {
+      shown = full.slice(0, i + step)
       replace(
         id,
         <div>
@@ -440,7 +442,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         loadingId,
         msg,
         <ThinkBlock think={r.think} trace={r.trace} />,
-        12,
+        34,
       )
       return
     }
@@ -467,7 +469,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           <ThinkBlock think={r.think} trace={r.trace} />
           {table}
         </>,
-        12,
+        32,
       )
       return
     }
@@ -480,7 +482,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         loadingId,
         msg,
         <ThinkBlock think={r.think} trace={r.trace} />,
-        12,
+        34,
       )
       return
     }
@@ -565,7 +567,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         </div>
       )
 
-      await typewriterInto(loadingId, preface, null, 10)
+      await typewriterInto(loadingId, preface, null, 30)
       replace(loadingId, renderApproval('pending'))
       return
     }
@@ -601,9 +603,32 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     setBusy(true)
     const loadingId = add('운영 요청을 해석하는 중입니다…', 'left', true)
     let streamed = ''
+    let displayed = ''
+    const tokenQueue: string[] = []
+    let paceDone: Promise<void> = Promise.resolve()
     const box: { result: OperatorChatResult | null; mode: string } = {
       result: null,
       mode: '',
+    }
+
+    const paceTokens = () => {
+      paceDone = paceDone.then(async () => {
+        while (tokenQueue.length) {
+          const chunk = tokenQueue.shift() || ''
+          for (const ch of chunk) {
+            displayed += ch
+            replace(
+              loadingId,
+              <div>
+                <ChatMarkdown text={displayed} />
+                <span className="stream-cursor">▍</span>
+              </div>,
+            )
+            await sleep(32)
+          }
+        }
+      })
+      return paceDone
     }
 
     try {
@@ -629,14 +654,10 @@ export function AgentView({ onDecide, onRefresh }: Props) {
                 )
               }
             } else if (event === 'token') {
-              streamed += String(d.text || '')
-              replace(
-                loadingId,
-                <div>
-                  <ChatMarkdown text={streamed} />
-                  <span className="stream-cursor">▍</span>
-                </div>,
-              )
+              const piece = String(d.text || '')
+              streamed += piece
+              tokenQueue.push(piece)
+              void paceTokens()
             } else if (event === 'result' || event === 'done') {
               if (d.result && typeof d.result === 'object') {
                 box.result = d.result as OperatorChatResult
@@ -647,6 +668,8 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         { timeoutMs: 90_000 },
       )
 
+      await paceDone
+
       const finalResult = box.result
       if ((finalResult && finalResult.mode === 'help') || box.mode === 'help') {
         const r = finalResult
@@ -654,20 +677,31 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           pendingRef.current = r.pending ?? pendingRef.current
           const msg = r.message || streamed
           pushHistory('assistant', msg)
-          replace(
-            loadingId,
-            <div>
-              <ChatMarkdown text={msg} />
-              <ThinkBlock think={r.think} trace={r.trace} />
-            </div>,
-          )
+          // If network dumped everything before pace finished, typewriter the rest
+          if (displayed.length < msg.length) {
+            await typewriterInto(
+              loadingId,
+              msg,
+              <ThinkBlock think={r.think} trace={r.trace} />,
+              32,
+            )
+          } else {
+            replace(
+              loadingId,
+              <div>
+                <ChatMarkdown text={msg} />
+                <ThinkBlock think={r.think} trace={r.trace} />
+              </div>,
+            )
+          }
           return
         }
         pushHistory('assistant', streamed)
-        replace(
-          loadingId,
-          streamed ? <ChatMarkdown text={streamed} /> : '안내를 가져오지 못했습니다.',
-        )
+        if (streamed) {
+          await typewriterInto(loadingId, streamed, undefined, 32)
+        } else {
+          replace(loadingId, '안내를 가져오지 못했습니다.')
+        }
         return
       }
 
@@ -676,10 +710,11 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         return
       }
 
-      replace(
-        loadingId,
-        streamed ? <ChatMarkdown text={streamed} /> : '요청을 처리하지 못했습니다.',
-      )
+      if (streamed) {
+        await typewriterInto(loadingId, streamed, undefined, 32)
+      } else {
+        replace(loadingId, '요청을 처리하지 못했습니다.')
+      }
     } catch (err) {
       replace(
         loadingId,

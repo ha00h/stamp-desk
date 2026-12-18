@@ -296,6 +296,17 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["args"]["name"], "아크 노바")
         self.assertEqual(r["args"]["price"], 79000)
 
+    def test_update_unknown_product_no_approval_card(self):
+        with self._offline():
+            r = operator_agent.handle(
+                self.db, "글룸헤이브의 가격을 52000원으로 변경할래"
+            )
+        self.assertEqual(r["mode"], "ask")
+        self.assertFalse(r.get("ok"))
+        self.assertIsNone(r.get("plan_id"))
+        self.assertIn("찾지 못", r["message"])
+        self.assertNotEqual(r["trace"]["branch"], "agent-write")
+
     def test_update_price_does_not_rename(self):
         with self._offline():
             r = operator_agent.handle(self.db, "글룸헤이븐의 가격을 20000원으로 변경할래")
