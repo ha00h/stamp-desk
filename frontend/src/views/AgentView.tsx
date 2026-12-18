@@ -5,9 +5,10 @@ import {
   type ChangeEvent,
   type CompositionEvent,
   type KeyboardEvent,
+  type MutableRefObject,
   type ReactNode,
 } from 'react'
-import { api, apiSse, parseJsonList } from '../api'
+import { api, apiSse, operatorRequest, parseJsonList } from '../api'
 import { ChatMarkdown } from '../components/ChatMarkdown'
 import { formatWon } from '../lib/labels'
 import type {
@@ -18,6 +19,31 @@ import type {
   OperatorPending,
   OperatorProductRow,
 } from '../types'
+
+type RegisterDraft = {
+  name: string
+  price: string
+  stock: string
+  category: string
+}
+
+function draftFromRegisterAsk(r: OperatorChatResult): RegisterDraft {
+  const slots = (r.pending?.slots || {}) as Record<string, unknown>
+  const args = (r.args || {}) as Record<string, unknown>
+  const missing = new Set(r.missing_slots || [])
+  const pick = (key: string) => {
+    if (missing.has(key)) return ''
+    const v = args[key] ?? slots[key]
+    if (v === undefined || v === null || v === '') return ''
+    return String(v)
+  }
+  return {
+    name: pick('name') || (missing.has('name') ? '' : pick('product_name')),
+    price: pick('price'),
+    stock: pick('stock'),
+    category: pick('category') || '가족',
+  }
+}
 
 type Bubble = {
   id: string
@@ -151,6 +177,119 @@ function ChangeDiff({ diff }: { diff: OperatorDiff }) {
   )
 }
 
+function AgentApprovalCard({
+  planId,
+  diff,
+  imageUrl,
+  think,
+  trace,
+  decideRef,
+  onSettled,
+}: {
+  planId: string
+  diff?: OperatorDiff | null
+  imageUrl?: string
+  think?: string[]
+  trace?: OperatorChatResult['trace']
+  decideRef: MutableRefObject<
+    (planId: string, decision: 'approve' | 'reject' | 'edit') => Promise<void>
+  >
+  onSettled: (decision: 'approve' | 'reject') => void
+}) {
+  const [state, setState] = useState<'pending' | 'approved' | 'rejected'>('pending')
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState('')
+
+  async function act(decision: 'approve' | 'reject') {
+    if (working || state !== 'pending') return
+    setWorking(true)
+    setError('')
+    try {
+      await decideRef.current(planId, decision)
+      setState(decision === 'approve' ? 'approved' : 'rejected')
+      onSettled(decision)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '처리에 실패했습니다.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  return (
+    <div
+      className={`agent-approval-card${
+        state === 'approved' ? ' stamped' : state === 'rejected' ? ' rejected' : ''
+      }`}
+    >
+      <div
+        className={`stamp-mark ${
+          state === 'pending' ? 'pending' : state === 'approved' ? 'approved' : 'rejected'
+        }`}
+      >
+        {state === 'pending' ? '미승인' : state === 'approved' ? '승인' : '반려'}
+      </div>
+      <b>승인 직전 — 요청 항목 변경</b>
+      <ThinkBlock think={think} trace={trace} />
+      {diff ? <ChangeDiff diff={diff} /> : null}
+      {imageUrl ? (
+        <>
+          <br />
+          <img
+            src={imageUrl}
+            alt=""
+            style={{ width: '100%', borderRadius: 12, marginTop: 8 }}
+          />
+        </>
+      ) : null}
+      <br />
+      {state === 'pending' ? (
+        <>
+          <span style={{ color: '#6f6a63', fontSize: 13 }}>
+            위 변경만 승인하면 한판 즐겨봐에 반영됩니다.
+          </span>
+          {error ? (
+            <div className="agent-diff-warn" style={{ marginTop: 8 }}>
+              {error}
+            </div>
+          ) : null}
+          <div className="actions">
+            <button
+              type="button"
+              className="approve"
+              disabled={working}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                void act('approve')
+              }}
+            >
+              {working ? '처리 중…' : '승인'}
+            </button>
+            <button
+              type="button"
+              className="reject"
+              disabled={working}
+              onClick={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                void act('reject')
+              }}
+            >
+              반려
+            </button>
+          </div>
+        </>
+      ) : (
+        <span style={{ color: '#6f6a63', fontSize: 13 }}>
+          {state === 'approved'
+            ? '승인된 카드입니다. 변경이 반영되었습니다.'
+            : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
+        </span>
+      )}
+    </div>
+  )
+}
+
 function ThinkBlock({
   think,
   trace,
@@ -184,6 +323,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const [text, setText] = useState('')
   const [imageUrl, setImageUrl] = useState('')
   const [busy, setBusy] = useState(false)
+  const [registerDraft, setRegisterDraft] = useState<RegisterDraft | null>(null)
   const queueRef = useRef<InboxCard[]>([])
   const idRef = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -193,6 +333,11 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const clearAfterComposeRef = useRef(false)
   const pendingRef = useRef<OperatorPending | null>(null)
   const historyRef = useRef<ChatHistoryTurn[]>([])
+  const onDecideRef = useRef(onDecide)
+  onDecideRef.current = onDecide
+  const onRefreshRef = useRef(onRefresh)
+  onRefreshRef.current = onRefresh
+  const addMsgRef = useRef<(msg: string) => void>(() => {})
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -253,10 +398,40 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     setLog((prev) => [...prev, { id, align, html, pending }])
     return id
   }
+  addMsgRef.current = (msg: string) => {
+    add(msg)
+  }
 
   function replace(id: string, html: ReactNode, align: 'left' | 'right' = 'left') {
     setLog((prev) =>
       prev.map((b) => (b.id === id ? { ...b, html, align, pending: false } : b)),
+    )
+  }
+
+  function renderApprovalCard(opts: {
+    planId: string
+    diff?: OperatorDiff | null
+    imageUrl?: string
+    think?: string[]
+    trace?: OperatorChatResult['trace']
+  }) {
+    return (
+      <AgentApprovalCard
+        planId={opts.planId}
+        diff={opts.diff}
+        imageUrl={opts.imageUrl}
+        think={opts.think}
+        trace={opts.trace}
+        decideRef={onDecideRef}
+        onSettled={(decision) => {
+          if (decision === 'approve') {
+            addMsgRef.current('승인했습니다. 쇼핑몰에 반영했어요.')
+            void onRefreshRef.current()
+          } else {
+            addMsgRef.current('반려했습니다. 반영하지 않았어요.')
+          }
+        }}
+      />
     )
   }
 
@@ -433,6 +608,85 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     }
   }
 
+  function cancelRegisterDraft() {
+    setRegisterDraft(null)
+    if (pendingRef.current?.intent === 'register_product') {
+      pendingRef.current = null
+    }
+  }
+
+  function showRegisterApproval(opts: {
+    planId: string
+    name: string
+    price: number
+    stock: number
+    category: string
+    imageUrl?: string
+    think?: string[]
+    trace?: OperatorChatResult['trace']
+    replaceId?: string
+  }) {
+    const { planId, name, price, stock, category, imageUrl: img, think, trace } = opts
+    const diff: OperatorDiff = {
+      product: name,
+      action: '신규 등록',
+      changes: [
+        { field: 'name', label: '상품명', before: null, after: name },
+        { field: 'price', label: '가격', before: null, after: price },
+        { field: 'stock', label: '재고', before: null, after: stock },
+        { field: 'category', label: '카테고리', before: null, after: category },
+      ],
+    }
+    pushHistory('assistant', `승인 대기: register_product ${name}`)
+    const card = renderApprovalCard({
+      planId,
+      diff,
+      imageUrl: img,
+      think,
+      trace,
+    })
+    if (opts.replaceId) replace(opts.replaceId, card)
+    else add(card)
+  }
+
+  async function submitRegisterDraft() {
+    if (!registerDraft || busy) return
+    const name = registerDraft.name.trim()
+    const price = Number(registerDraft.price)
+    const stock = Number(registerDraft.stock)
+    const category = registerDraft.category.trim() || '가족'
+    if (!name || !Number.isFinite(price) || price < 0 || !Number.isFinite(stock) || stock < 0) {
+      add('상품명·가격·재고를 모두 입력해 주세요.')
+      return
+    }
+    setBusy(true)
+    try {
+      const res = await operatorRequest({
+        name,
+        price: Math.round(price),
+        stock: Math.round(stock),
+        category,
+      })
+      pendingRef.current = null
+      setRegisterDraft(null)
+      setImageUrl('')
+      showRegisterApproval({
+        planId: res.plan.id,
+        name,
+        price: Math.round(price),
+        stock: Math.round(stock),
+        category,
+        imageUrl: imageUrl || undefined,
+      })
+      onRefresh()
+    } catch (err) {
+      add(err instanceof Error ? err.message : '등록 초안 생성에 실패했습니다.')
+    } finally {
+      setBusy(false)
+      focusComposer()
+    }
+  }
+
   async function applyActResult(loadingId: string, r: OperatorChatResult) {
     if (r.mode === 'help') {
       pendingRef.current = r.pending ?? pendingRef.current
@@ -476,6 +730,9 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     if (r.mode === 'ask' || !r.ok) {
       pendingRef.current = r.pending ?? null
+      if (r.intent === 'register_product') {
+        setRegisterDraft(draftFromRegisterAsk(r))
+      }
       const msg = r.message || '요청을 이해하지 못했습니다. 다시 말씀해 주세요.'
       pushHistory('assistant', msg)
       await typewriterInto(
@@ -489,86 +746,25 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     if (r.mode === 'write' && r.args && r.plan_id) {
       pendingRef.current = null
+      setRegisterDraft(null)
       setImageUrl('')
       const a = r.args
-      const planId = r.plan_id
-      const diff = r.diff
-      const think = r.think
-      const trace = r.trace
       const preface = r.message || 'C/U/D 변경안입니다. 승인해야 샵 DB에 반영됩니다.'
       pushHistory(
         'assistant',
         `승인 대기: ${r.intent || 'write'} ${a.name || ''}`.trim(),
       )
-
-      const renderApproval = (state: 'pending' | 'approved' | 'rejected') => (
-        <div
-          className={`agent-approval-card${
-            state === 'approved' ? ' stamped' : state === 'rejected' ? ' rejected' : ''
-          }`}
-        >
-          <div
-            className={`stamp-mark ${
-              state === 'pending' ? 'pending' : state === 'approved' ? 'approved' : 'rejected'
-            }`}
-          >
-            {state === 'pending' ? '미승인' : state === 'approved' ? '승인' : '반려'}
-          </div>
-          <b>승인 직전 — 요청 항목 변경</b>
-          <ThinkBlock think={think} trace={trace} />
-          {diff ? <ChangeDiff diff={diff} /> : null}
-          {a.image_url ? (
-            <>
-              <br />
-              <img
-                src={a.image_url}
-                alt=""
-                style={{ width: '100%', borderRadius: 12, marginTop: 8 }}
-              />
-            </>
-          ) : null}
-          <br />
-          {state === 'pending' ? (
-            <>
-              <span style={{ color: '#6f6a63', fontSize: 13 }}>
-                위 변경만 승인하면 한판 즐겨봐에 반영됩니다.
-              </span>
-              <div className="actions">
-                <button
-                  className="approve"
-                  onClick={async () => {
-                    await onDecide(planId, 'approve')
-                    replace(loadingId, renderApproval('approved'))
-                    add('승인했습니다. 쇼핑몰에 반영했어요.')
-                    onRefresh()
-                  }}
-                >
-                  승인
-                </button>
-                <button
-                  className="reject"
-                  onClick={async () => {
-                    await onDecide(planId, 'reject')
-                    replace(loadingId, renderApproval('rejected'))
-                    add('반려했습니다. 반영하지 않았어요.')
-                  }}
-                >
-                  반려
-                </button>
-              </div>
-            </>
-          ) : (
-            <span style={{ color: '#6f6a63', fontSize: 13 }}>
-              {state === 'approved'
-                ? '승인된 카드입니다. 변경이 반영되었습니다.'
-                : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
-            </span>
-          )}
-        </div>
-      )
-
       await typewriterInto(loadingId, preface, null, 30)
-      replace(loadingId, renderApproval('pending'))
+      replace(
+        loadingId,
+        renderApprovalCard({
+          planId: r.plan_id,
+          diff: r.diff,
+          imageUrl: a.image_url,
+          think: r.think,
+          trace: r.trace,
+        }),
+      )
       return
     }
 
@@ -761,103 +957,193 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   }
 
   const empty = log.length === 0
+  const draftReady =
+    !!registerDraft &&
+    !!registerDraft.name.trim() &&
+    registerDraft.price !== '' &&
+    Number.isFinite(Number(registerDraft.price)) &&
+    registerDraft.stock !== '' &&
+    Number.isFinite(Number(registerDraft.stock))
 
   return (
-    <div className="agent-shell">
-      <div className="agent-log">
-        <div className="agent-log-inner">
-          {empty ? (
-            <div className="agent-empty">
-              <div className="agent-empty-title">무엇을 처리할까요?</div>
-              <div className="agent-empty-sub">
-                사용법도 물어볼 수 있고, 조회는 바로, 등록·변경은 승인 카드로 진행합니다.
+    <div className={`agent-shell${registerDraft ? ' with-side' : ''}`}>
+      <div className="agent-main">
+        <div className="agent-log">
+          <div className="agent-log-inner">
+            {empty ? (
+              <div className="agent-empty">
+                <div className="agent-empty-title">무엇을 처리할까요?</div>
+                <div className="agent-empty-sub">
+                  사용법도 물어볼 수 있고, 조회는 바로, 등록·변경은 승인 카드로 진행합니다.
+                </div>
+              </div>
+            ) : (
+              log.map((b) => (
+                <div
+                  key={b.id}
+                  className={`chat-bubble ${b.align}${b.pending ? ' pending' : ''}`}
+                >
+                  {b.html}
+                </div>
+              ))
+            )}
+            <div ref={logEndRef} />
+          </div>
+        </div>
+
+        <div className="agent-composer-wrap">
+          <div className="agent-examples">
+            {EXAMPLES.map((ex) => (
+              <button
+                key={ex}
+                type="button"
+                className="agent-chip"
+                disabled={busy}
+                onClick={() => void send(ex)}
+              >
+                {ex}
+              </button>
+            ))}
+          </div>
+
+          {imageUrl ? (
+            <div className="agent-attach-preview">
+              <img src={imageUrl} alt="" />
+              <button type="button" onClick={() => setImageUrl('')}>
+                사진 제거
+              </button>
+            </div>
+          ) : null}
+
+          <div className="agent-composer">
+            <textarea
+              ref={taRef}
+              rows={1}
+              placeholder="에이전트에게 말하기…"
+              value={text}
+              onChange={onTextarea}
+              onCompositionStart={onComposeStart}
+              onCompositionEnd={onComposeEnd}
+              onKeyDown={onComposerKeyDown}
+            />
+            <div className="agent-composer-bar">
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                disabled={busy}
+                onChange={(e) => void attach(e.target.files?.[0] || null)}
+              />
+              <button
+                type="button"
+                className="agent-icon-btn"
+                disabled={busy}
+                title="사진 첨부"
+                onClick={() => fileRef.current?.click()}
+              >
+                +
+              </button>
+              <div className="agent-composer-right">
+                <span className="agent-model" title="로컬 structured output">
+                  {MODEL_LABEL}
+                  <span className="agent-model-tag">local</span>
+                </span>
+                <button
+                  type="button"
+                  className="agent-send"
+                  disabled={busy || !text.trim()}
+                  title="보내기"
+                  onClick={() => void send()}
+                >
+                  ↑
+                </button>
               </div>
             </div>
-          ) : (
-            log.map((b) => (
-              <div
-                key={b.id}
-                className={`chat-bubble ${b.align}${b.pending ? ' pending' : ''}`}
-              >
-                {b.html}
-              </div>
-            ))
-          )}
-          <div ref={logEndRef} />
+          </div>
         </div>
       </div>
 
-      <div className="agent-composer-wrap">
-        <div className="agent-examples">
-          {EXAMPLES.map((ex) => (
-            <button
-              key={ex}
-              type="button"
-              className="agent-chip"
-              disabled={busy}
-              onClick={() => void send(ex)}
-            >
-              {ex}
-            </button>
-          ))}
-        </div>
-
-        {imageUrl ? (
-          <div className="agent-attach-preview">
-            <img src={imageUrl} alt="" />
-            <button type="button" onClick={() => setImageUrl('')}>
-              사진 제거
-            </button>
-          </div>
-        ) : null}
-
-        <div className="agent-composer">
-          <textarea
-            ref={taRef}
-            rows={1}
-            placeholder="에이전트에게 말하기…"
-            value={text}
-            onChange={onTextarea}
-            onCompositionStart={onComposeStart}
-            onCompositionEnd={onComposeEnd}
-            onKeyDown={onComposerKeyDown}
-          />
-          <div className="agent-composer-bar">
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*"
-              hidden
-              disabled={busy}
-              onChange={(e) => void attach(e.target.files?.[0] || null)}
-            />
-            <button
-              type="button"
-              className="agent-icon-btn"
-              disabled={busy}
-              title="사진 첨부"
-              onClick={() => fileRef.current?.click()}
-            >
-              +
-            </button>
-            <div className="agent-composer-right">
-              <span className="agent-model" title="로컬 structured output">
-                {MODEL_LABEL}
-                <span className="agent-model-tag">local</span>
-              </span>
+      {registerDraft ? (
+        <div className="agent-side">
+          <div className="agent-register-card">
+            <h3>상품 등록</h3>
+            <p className="hint">비어 있는 칸을 채운 뒤 생성하면 승인 카드가 열립니다.</p>
+            <div className="agent-register-field">
+              <label htmlFor="reg-name">상품명</label>
+              <input
+                id="reg-name"
+                className={registerDraft.name ? '' : 'empty'}
+                value={registerDraft.name}
+                disabled={busy}
+                onChange={(e) =>
+                  setRegisterDraft({ ...registerDraft, name: e.target.value })
+                }
+                placeholder="예: 윙스팬"
+              />
+            </div>
+            <div className="agent-register-field">
+              <label htmlFor="reg-price">가격 (원)</label>
+              <input
+                id="reg-price"
+                inputMode="numeric"
+                className={registerDraft.price ? '' : 'empty'}
+                value={registerDraft.price}
+                disabled={busy}
+                onChange={(e) =>
+                  setRegisterDraft({
+                    ...registerDraft,
+                    price: e.target.value.replace(/[^\d]/g, ''),
+                  })
+                }
+                placeholder="예: 55000"
+              />
+            </div>
+            <div className="agent-register-field">
+              <label htmlFor="reg-stock">재고</label>
+              <input
+                id="reg-stock"
+                inputMode="numeric"
+                className={registerDraft.stock ? '' : 'empty'}
+                value={registerDraft.stock}
+                disabled={busy}
+                onChange={(e) =>
+                  setRegisterDraft({
+                    ...registerDraft,
+                    stock: e.target.value.replace(/[^\d]/g, ''),
+                  })
+                }
+                placeholder="예: 10"
+              />
+            </div>
+            <div className="agent-register-field">
+              <label htmlFor="reg-category">카테고리</label>
+              <input
+                id="reg-category"
+                value={registerDraft.category}
+                disabled={busy}
+                onChange={(e) =>
+                  setRegisterDraft({ ...registerDraft, category: e.target.value })
+                }
+                placeholder="예: 가족"
+              />
+            </div>
+            <div className="agent-register-actions">
+              <button type="button" disabled={busy} onClick={cancelRegisterDraft}>
+                취소
+              </button>
               <button
                 type="button"
-                className="agent-send"
-                disabled={busy || !text.trim()}
-                title="보내기"
-                onClick={() => void send()}
+                className="create"
+                disabled={busy || !draftReady}
+                onClick={() => void submitRegisterDraft()}
               >
-                ↑
+                생성
               </button>
             </div>
           </div>
         </div>
-      </div>
+      ) : null}
     </div>
   )
 }

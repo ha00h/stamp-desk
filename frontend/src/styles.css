@@ -45,7 +45,7 @@ button.reject { color: var(--red); border-color: #eec9c9; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .layout { display: flex; min-height: 100vh; }
-aside {
+.app-nav {
   width: 76px;
   background: #191817;
   color: #f7f2e7;
@@ -54,15 +54,16 @@ aside {
   top: 0;
   height: 100vh;
   box-sizing: border-box;
+  flex-shrink: 0;
 }
-aside h1 { font-size: 13px; margin: 0 0 4px; text-align: center; }
-aside nav {
+.app-nav h1 { font-size: 13px; margin: 0 0 4px; text-align: center; }
+.app-nav nav {
   display: flex;
   flex-direction: column;
   gap: 6px;
   height: calc(100vh - 90px);
 }
-aside nav button {
+.app-nav nav button {
   background: transparent;
   color: #f7f2e7;
   border: 0;
@@ -76,11 +77,17 @@ aside nav button {
   align-items: center;
   gap: 4px;
 }
-aside nav .ico { font-size: 20px; line-height: 1; }
-aside nav button.active { background: rgba(247, 242, 231, 0.14); font-weight: 700; }
-aside nav button:hover { background: rgba(247, 242, 231, 0.08); }
+.app-nav nav .ico { font-size: 20px; line-height: 1; }
+.app-nav nav button.active { background: rgba(247, 242, 231, 0.14); font-weight: 700; }
+.app-nav nav button:hover { background: rgba(247, 242, 231, 0.08); }
 
-.content { flex: 1; min-width: 0; }
+.content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .console-header {
   padding: 24px 28px 6px;
   display: flex;
@@ -257,7 +264,15 @@ main { padding: 0 28px 28px; }
   white-space: pre-line;
 }
 .reasons { font-size: 12.5px; color: var(--muted); margin: 10px 0 0; line-height: 1.6; }
-.actions { display: flex; gap: 7px; margin-top: 14px; }
+.actions {
+  display: flex;
+  gap: 7px;
+  margin-top: 14px;
+  position: relative;
+  z-index: 2;
+  pointer-events: auto;
+}
+.actions button { pointer-events: auto; }
 .empty { color: var(--muted); padding: 40px; text-align: center; }
 
 .panel {
@@ -289,12 +304,145 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
 
 .agent-shell {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: stretch;
+  flex: 1;
   height: calc(100vh - 110px);
   max-width: 820px;
   margin: 0 auto;
   padding: 0 20px 18px;
   min-height: 0;
+  gap: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+.agent-shell.with-side {
+  max-width: none;
+  width: 100%;
+  margin: 0;
+  padding: 0 20px 18px;
+  gap: 20px;
+}
+.agent-main {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 820px;
+  margin: 0 auto;
+  width: 100%;
+}
+.agent-shell.with-side .agent-main {
+  max-width: none;
+  margin: 0;
+}
+.agent-side {
+  width: 340px;
+  flex: 0 0 340px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+  overflow-y: auto;
+}
+@media (max-width: 1100px) {
+  .agent-side {
+    width: 300px;
+    flex-basis: 300px;
+  }
+}
+@media (max-width: 860px) {
+  .agent-shell.with-side {
+    flex-direction: column;
+    height: auto;
+    max-height: calc(100vh - 110px);
+    overflow: hidden;
+  }
+  .agent-main {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .agent-side {
+    width: 100%;
+    flex: 0 0 auto;
+    order: -1;
+    max-height: 42vh;
+  }
+}
+.agent-register-card {
+  background: var(--card);
+  border: 1px solid rgba(25, 24, 23, 0.1);
+  border-radius: 16px;
+  padding: 18px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 1px 0 rgba(25, 24, 23, 0.04);
+}
+.agent-register-card h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.agent-register-card .hint {
+  margin: -4px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.agent-register-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.agent-register-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.agent-register-field input {
+  border: 1px solid rgba(25, 24, 23, 0.14);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 14px;
+  background: #fff;
+  color: var(--ink);
+}
+.agent-register-field input:focus {
+  outline: 2px solid rgba(25, 24, 23, 0.18);
+  outline-offset: 1px;
+}
+.agent-register-field input.empty {
+  background: #faf8f4;
+}
+.agent-register-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.agent-register-actions button {
+  flex: 1;
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid rgba(25, 24, 23, 0.14);
+  background: #fff;
+  color: var(--ink);
+}
+.agent-register-actions button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.agent-register-actions button.create {
+  background: var(--ink);
+  color: #f7f2e7;
+  border-color: var(--ink);
 }
 .agent-log {
   flex: 1;

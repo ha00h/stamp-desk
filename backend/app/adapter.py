@@ -240,6 +240,9 @@ def execute_tool(tool, args):
     if tool == "hide_product":
         pid = _resolve_product_id(args)
         return _call("POST", f"/adapter/products/{pid}/hide", {})
+    if tool == "delete_product":
+        pid = _resolve_product_id(args)
+        return _call("DELETE", f"/adapter/products/{pid}")
     if tool == "update_product":
         pid = _resolve_product_id(args)
         body = {k: args[k] for k in ("name","price","stock","category","description","image_url") if k in args}

@@ -3,7 +3,7 @@
 Branches:
   help  — how-to / capabilities: explain only, no plan, no execute offer
   read  — list/inventory/check_stock: answer immediately, no approval
-  write — register/update/stock/hide: approval card then adapter
+  write — register/update/stock/hide/delete: approval card then adapter
   ask   — missing slots: clarify and wait for next turn
 """
 import re
@@ -14,7 +14,13 @@ from .llm import chat_json, chat_text, iter_text_chunks
 from .seed import TENANT
 
 READ_INTENTS = ("list_products", "inventory", "check_stock")
-WRITE_INTENTS = ("register_product", "update_product", "adjust_stock", "hide_product")
+WRITE_INTENTS = (
+    "register_product",
+    "update_product",
+    "adjust_stock",
+    "hide_product",
+    "delete_product",
+)
 ALL_INTENTS = READ_INTENTS + WRITE_INTENTS + ("unknown",)
 HELP_TOPICS = help_playbook.HELP_TOPICS
 HISTORY_MAX_TURNS = 12
@@ -52,17 +58,18 @@ SYSTEM = (
     "먼저 mode를 고른다.\n"
     "- help: 사용법·방법·어떻게·뭐 할 수 있어·어드민 절차·승인 의미 등 **설명만** 원할 때. "
     "실행(등록해줘/수정해/재고 알려줘)이 아니라 안내 질문.\n"
-    "- act: 실제 조회·등록·수정·재고·비공개를 **수행**하려는 요청.\n"
+    "- act: 실제 조회·등록·수정·재고·비공개·삭제를 **수행**하려는 요청.\n"
     "방법+실행이 한 문장에 있으면 mode=help만 선택한다(실행은 다음 턴).\n"
     "mode=help이면 topic을 고르고 intent는 unknown으로 둬도 된다.\n"
-    "topic: register_product|update_product|adjust_stock|hide_product|list_products|"
-    "approval|shop_admin|capabilities|general\n"
+    "topic: register_product|update_product|adjust_stock|hide_product|delete_product|"
+    "list_products|approval|shop_admin|capabilities|general\n"
     "mode=act이면 CRUD intent를 고른다.\n"
     "CRUD 매핑:\n"
     "- R(조회): list_products, inventory, check_stock → 즉시 조회만, DB 변경 없음\n"
     "- C(생성): register_product → 승인 후 등록\n"
     "- U(수정): update_product, adjust_stock → 승인 후 변경\n"
-    "- D(삭제/비공개): hide_product → 승인 후 비공개\n"
+    "- D(삭제): delete_product → 승인 후 영구 삭제. "
+    "hide_product → 승인 후 비공개(숨김). 삭제≠비공개.\n"
     "intent:\n"
     "- list_products: 상품 목록/필터 조회(가격·재고 조건, 이름만 알려줘 포함)\n"
     "- inventory: 전체 재고 현황·기본 부족/품절 요약(구체 숫자 조건 없으면)\n"
@@ -70,7 +77,8 @@ SYSTEM = (
     "- register_product: 신규 등록\n"
     "- update_product: 기존 상품의 가격·설명·사진·이름 수정\n"
     "- adjust_stock: 재고 증감\n"
-    "- hide_product: 비공개\n"
+    "- hide_product: 비공개/숨김 (삭제 아님)\n"
+    "- delete_product: 영구 삭제 (삭제·지워·없애)\n"
     "- unknown: 판단 불가\n"
     "대화 기록이 있으면 '그거/방금/그 상품' 등 지시어를 기록으로 해소해 name 등에 반영한다.\n"
     "필드 규칙:\n"
@@ -148,8 +156,8 @@ HELP_HINT_RE = re.compile(
     r"어떤\s*정보|정보가\s*필요|필요하|알려면|하려고\s*하는데)"
 )
 ACT_HINT_RE = re.compile(
-    r"(등록해|수정해|바꿔|올려|줄여|숨겨|비공개|가져와|보여줘|리스트|재고\s*알려|"
-    r"원으로|개로\s*등록)"
+    r"(등록해|수정해|바꿔|올려|줄여|숨겨|비공개|삭제|지워|없애|가져와|보여줘|리스트|"
+    r"재고\s*알려|원으로|개로\s*등록)"
 )
 HELP_REFUSAL_RE = re.compile(
     r"(명시되어\s*있지\s*않|플레이북에는.{0,24}없|안내할\s*수\s*없|"
@@ -223,6 +231,8 @@ def _rule_help_topic(text: str) -> Optional[str]:
         return "update_product"
     if "재고" in t and any(k in t for k in ("방법", "어떻게", "조정")):
         return "adjust_stock"
+    if any(k in t for k in ("삭제", "지워", "없애")):
+        return "delete_product"
     if any(k in t for k in ("비공개", "숨김", "숨겨")):
         return "hide_product"
     if any(k in t for k in ("조회", "목록", "리스트", "필터")):
@@ -374,6 +384,8 @@ def _rule_intent(text: str, products) -> Optional[str]:
         return "inventory"
     if "품절" in t and not _match_product_name(t, products):
         return "inventory"
+    if any(k in t for k in ("삭제", "지워", "없애줘", "없애")):
+        return "delete_product"
     if any(k in t for k in ("비공개", "숨겨")):
         return "hide_product"
     if any(k in t for k in ("등록", "올려줘", "올려 줘", "신상")):
@@ -454,7 +466,7 @@ def _missing_slot_keys(intent: str, args: dict) -> list:
         if not args.get("delta"):
             missing.append("delta")
         return missing
-    if intent == "hide_product":
+    if intent in ("hide_product", "delete_product"):
         if not (args.get("product_name") or args.get("name")):
             missing.append("name")
         return missing
@@ -500,6 +512,8 @@ def _example_for_missing(intent: str, missing: list) -> str:
         return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
     if intent == "hide_product":
         return "예: 아크 노바 비공개로 해줘" if "name" in miss else "이어서 알려주세요."
+    if intent == "delete_product":
+        return "예: 아크 노바 삭제해줘" if "name" in miss else "이어서 알려주세요."
     if intent == "check_stock":
         return "예: 브라스 재고 있어?" if "name" in miss else "이어서 알려주세요."
     return "이어서 알려주세요."
@@ -1014,6 +1028,10 @@ def _build_changes(db, intent: str, args: dict):
         add("visibility", "노출", "공개", "비공개")
         return {"product": current["name"], "action": "비공개 전환", "changes": changes}
 
+    if intent == "delete_product":
+        add("existence", "상품", current["name"], "삭제")
+        return {"product": current["name"], "action": "상품 삭제", "changes": changes}
+
     return {"product": name, "action": intent, "changes": changes}
 
 
@@ -1160,12 +1178,15 @@ def _rule_slots(text: str, products) -> dict:
         and not re.match(r"^\s*(가격|재고|증감|\d)", text)
     ):
         name_m = re.match(
-            r"^\s*(.+?)(?:\s+\d|\s*원|\s*가격|\s*재고|\s*등록|\s*비공개|\s*로\s)",
+            r"^\s*(.+?)(?:\s+\d|\s*원|\s*가격|\s*재고|\s*등록|\s*비공개|\s*삭제|\s*지워|"
+            r"\s*없애|\s*숨겨|\s*로\s)",
             text,
         )
         if name_m:
             name = _clean_product_name(name_m.group(1))
-            name = re.sub(r"(가격|재고|등록|수정|비공개)$", "", name).strip()
+            name = re.sub(
+                r"(가격|재고|등록|수정|비공개|삭제|지워|없애|숨겨)$", "", name
+            ).strip()
             if name and not name.startswith("새로운") and not name.startswith("가격") and not name.startswith("재고"):
                 out["name"] = name
 
@@ -1427,7 +1448,7 @@ def _extract(db, text: str, history: Optional[List[dict]] = None):
         crud = (
             "R" if intent in READ_INTENTS
             else "C" if intent == "register_product"
-            else "D" if intent == "hide_product"
+            else "D" if intent in ("hide_product", "delete_product")
             else "U" if intent in ("update_product", "adjust_stock")
             else "?"
         )

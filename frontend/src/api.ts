@@ -1,3 +1,5 @@
+import type { OperatorRequestBody, OperatorRequestResult } from './types'
+
 const DEFAULT_TIMEOUT_MS = 60_000
 
 type ApiOpts = RequestInit & { timeoutMs?: number }
@@ -35,6 +37,10 @@ export function jsonBody(data: unknown): RequestInit {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }
+}
+
+export function operatorRequest(body: OperatorRequestBody) {
+  return api<OperatorRequestResult>('/operator/requests', jsonBody(body))
 }
 
 export type SseHandler = {

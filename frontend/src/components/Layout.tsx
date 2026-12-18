@@ -54,7 +54,7 @@ export function Layout({ view, summary, onChangeView, children }: Props) {
   const header = HEADER[view]
   return (
     <div className="layout">
-      <aside>
+      <aside className="app-nav">
         <h1>Stamp Desk</h1>
         <nav>
           {NAV.filter((n) => n.id !== 'admin').map((item) => (

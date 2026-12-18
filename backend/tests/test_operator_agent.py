@@ -390,6 +390,26 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["intent"], "hide_product")
         self.assertEqual(r["args"]["name"], "아크 노바")
 
+    def test_delete_product(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "아크 노바 삭제할래")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["mode"], "write")
+        self.assertEqual(r["intent"], "delete_product")
+        self.assertEqual(r["args"]["name"], "아크 노바")
+        self.assertEqual(r["diff"]["action"], "상품 삭제")
+        self.assertTrue(r.get("plan_id"))
+
+    def test_delete_typo_suggests_then_confirm(self):
+        with self._offline():
+            r1 = operator_agent.handle(self.db, "글룸헤이브 삭제해줘")
+            self.assertEqual(r1["mode"], "ask")
+            self.assertIn("글룸헤이븐", r1.get("candidates") or [])
+            r2 = operator_agent.handle(self.db, "맞아", pending=r1["pending"])
+        self.assertEqual(r2["mode"], "write")
+        self.assertEqual(r2["intent"], "delete_product")
+        self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+
     def test_check_stock_read(self):
         with self._offline():
             r = operator_agent.handle(self.db, "브라스 재고 있어요?")

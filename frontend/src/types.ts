@@ -74,6 +74,28 @@ export type OperatorDiff = {
 export type OperatorPending = {
   intent: string
   slots: Record<string, unknown>
+  suggest?: { query?: string; candidates?: string[] }
+}
+
+export type OperatorRequestBody = {
+  name: string
+  price: number
+  stock: number
+  category?: string
+  description?: string
+  channel?: string
+}
+
+export type OperatorRequestResult = {
+  inquiry_id: string
+  plan: {
+    id: string
+    reply_draft: string
+    risk_level: RiskLevel
+    risk_reasons: string
+    actions: string
+  }
+  preview: OperatorRequestBody
 }
 
 export type OperatorChatResult = {
@@ -89,6 +111,7 @@ export type OperatorChatResult = {
     price?: number
     stock?: number
     delta?: number
+    category?: string
     description?: string
     image_url?: string
   }
