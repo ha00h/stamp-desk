@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react'
 import { api, apiSse, parseJsonList } from '../api'
+import { ChatMarkdown } from '../components/ChatMarkdown'
 import { formatWon } from '../lib/labels'
 import type {
   ChatHistoryTurn,
@@ -215,7 +216,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       replace(
         id,
         <div>
-          {shown}
+          <ChatMarkdown text={shown} />
           <span className="stream-cursor">▍</span>
           {after}
         </div>,
@@ -225,7 +226,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     replace(
       id,
       <div>
-        {full}
+        <ChatMarkdown text={full} />
         {after}
       </div>,
     )
@@ -569,8 +570,12 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       return
     }
 
-    replace(loadingId, r.message || '요청을 처리하지 못했습니다.')
-    if (r.message) pushHistory('assistant', r.message)
+    if (r.message) {
+      pushHistory('assistant', r.message)
+      replace(loadingId, <ChatMarkdown text={r.message} />)
+    } else {
+      replace(loadingId, '요청을 처리하지 못했습니다.')
+    }
   }
 
   async function send(raw?: string) {
@@ -628,7 +633,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
               replace(
                 loadingId,
                 <div>
-                  {streamed}
+                  <ChatMarkdown text={streamed} />
                   <span className="stream-cursor">▍</span>
                 </div>,
               )
@@ -652,14 +657,17 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           replace(
             loadingId,
             <div>
-              {msg}
+              <ChatMarkdown text={msg} />
               <ThinkBlock think={r.think} trace={r.trace} />
             </div>,
           )
           return
         }
         pushHistory('assistant', streamed)
-        replace(loadingId, streamed || '안내를 가져오지 못했습니다.')
+        replace(
+          loadingId,
+          streamed ? <ChatMarkdown text={streamed} /> : '안내를 가져오지 못했습니다.',
+        )
         return
       }
 
@@ -668,7 +676,10 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         return
       }
 
-      replace(loadingId, streamed || '요청을 처리하지 못했습니다.')
+      replace(
+        loadingId,
+        streamed ? <ChatMarkdown text={streamed} /> : '요청을 처리하지 못했습니다.',
+      )
     } catch (err) {
       replace(
         loadingId,

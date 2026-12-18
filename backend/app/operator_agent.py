@@ -87,11 +87,13 @@ SYSTEM = (
 
 HELP_SYSTEM = (
     "너는 Stamp Desk 운영 도우미다. 아래 플레이북 근거만으로 한국어로 짧게 설명한다.\n"
-    "플레이북에 필수·선택 정보가 있으면 그 목록을 그대로 답한다.\n"
+    "플레이북에 필수·선택 정보가 있으면 그 목록을 답한다.\n"
+    "형식(중요): 마크다운을 쓰지 마라. **, *, `, # 금지. "
+    "목록은 반드시 줄바꿈 후 '- ' 로만 쓰고, 한 줄에 여러 '- '를 이어 붙이지 마라.\n"
     "금지: '플레이북에 없다', '명시되어 있지 않다', '안내할 수 없다'처럼 거절하기, "
     "등록/수정 실행, 승인 카드 생성, '지금 등록할까요?' 같은 실행 제안, "
     "플레이북에 없는 새 절차 창작, raw SQL 실행 주장.\n"
-    "가능하면 플레이북에 있는 예시 문장 1개를 포함한다."
+    "가능하면 플레이북에 있는 예시 문장 1개를 따옴표로 포함한다."
 )
 
 # R 전용: intent 확정 후 LLM이 filters/columns 스펙을 채움 (SQL은 참고용)
@@ -1267,9 +1269,19 @@ def _extract(db, text: str, history: Optional[List[dict]] = None):
             topic = _rule_help_topic(text) or topic
             think.append("혼합 문장 → mode=help만 (실행은 다음 턴)")
         if mode == "help":
-            topic = _refine_help_topic(text, topic)
-            think.append(f"LLM mode=help · topic={topic}")
-            return "help", "help", topic, rule_slots, "llm", think
+            # Clear act request mislabeled as help (e.g. "가격 올려줘")
+            if (
+                ACT_HINT_RE.search(text)
+                and not HELP_HINT_RE.search(text)
+                and intent in ALL_INTENTS
+                and intent != "unknown"
+            ):
+                think.append("LLM help였으나 실행 동사 → mode=act로 교정")
+                mode = "act"
+            else:
+                topic = _refine_help_topic(text, topic)
+                think.append(f"LLM mode=help · topic={topic}")
+                return "help", "help", topic, rule_slots, "llm", think
         crud = (
             "R" if intent in READ_INTENTS
             else "C" if intent == "register_product"
@@ -1330,6 +1342,18 @@ def _help_fallback_message(topic: str) -> str:
     return msg or "Stamp Desk 운영 도우미입니다. 등록·수정·조회 방법을 물어보시면 안내합니다."
 
 
+def _plain_help_text(text: str) -> str:
+    """Drop markdown markers; keep newlines and '- ' lists for the UI."""
+    t = (text or "").replace("\r\n", "\n")
+    t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)
+    t = re.sub(r"(?<!\*)\*([^*\n]+)\*(?!\*)", r"\1", t)
+    t = re.sub(r"`([^`]+)`", r"\1", t)
+    t = t.replace("**", "").replace("## ", "").replace("# ", "")
+    # Expand jammed inline bullets
+    t = re.sub(r"\s+-\s+(?=\S)", "\n- ", t)
+    return t.strip()
+
+
 def _compose_help_message(text: str, topic: str, history: List[dict], think: list) -> str:
     topic = _refine_help_topic(text, topic)
     playbook = help_playbook.section_for(topic)
@@ -1340,17 +1364,21 @@ def _compose_help_message(text: str, topic: str, history: List[dict], think: lis
         + "플레이북 근거:\n"
         + playbook
         + "\n\n위 근거의 필수·선택 정보를 빠짐없이 답하세요. "
-        "'없다/안내 불가'라고 거절하지 마세요. 실행 제안 금지."
+        "'없다/안내 불가'라고 거절하지 마세요. 마크다운 금지. 실행 제안 금지."
     )
     reply = chat_text(HELP_SYSTEM, user)
     if reply and reply.strip():
-        cleaned = reply.strip()
+        cleaned = _plain_help_text(reply)
         for ban in ("지금 등록할까요", "등록해 드릴까요", "진행할까요?", "승인할까요"):
             if ban in cleaned:
                 think.append(f"실행 제안 문구 감지 → 플레이북 폴백 ({ban})")
                 return _help_fallback_message(topic)
         if HELP_REFUSAL_RE.search(cleaned):
             think.append("도움 거절 문구 감지 → 플레이북 폴백")
+            return _help_fallback_message(topic)
+        # One-line keyword dump → prefer structured fallback
+        if cleaned.count("- ") >= 3 and "\n" not in cleaned:
+            think.append("한 줄 목록 덤프 → 플레이북 폴백")
             return _help_fallback_message(topic)
         return cleaned
     think.append("도움 LLM 실패 → 플레이북 요약 폴백")
