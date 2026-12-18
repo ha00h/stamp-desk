@@ -100,6 +100,10 @@ def _llm_from_rules(db):
             "max_point": 0,
             "point_lt": 0,
             "point_gt": 0,
+            "order_q": "",
+            "min_total": 0,
+            "max_total": 0,
+            "tracking_no": "",
             "status": "",
             "answer": "",
         }
@@ -151,6 +155,10 @@ def _llm_from_rules(db):
             "max_point": int(slots.get("max_point") or 0),
             "point_lt": int(slots.get("point_lt") or 0),
             "point_gt": int(slots.get("point_gt") or 0),
+            "order_q": slots.get("order_q") or "",
+            "min_total": int(slots.get("min_total") or 0),
+            "max_total": int(slots.get("max_total") or 0),
+            "tracking_no": slots.get("tracking_no") or "",
             "status": slots.get("status") or "",
             "answer": slots.get("answer") or "",
         }
@@ -393,8 +401,12 @@ class OperatorAgentTest(unittest.TestCase):
             {"grade": "VIP", "min_point": 2000},
         )
         self.assertEqual(
-            orders.normalize_filters({"status": "paid", "stock_lt": 5, "q": ""}),
-            {"status": "paid"},
+            orders.normalize_filters({"status": "배송중", "stock_lt": 5, "q": ""}),
+            {"status": "shipped"},
+        )
+        self.assertEqual(
+            orders.normalize_filters({"min_total": 50000, "status": "paid"}),
+            {"status": "paid", "min_total": 50000},
         )
         self.assertEqual(
             inquiries.normalize_filters({"status": "open", "name_like": "x"}),
@@ -406,7 +418,15 @@ class OperatorAgentTest(unittest.TestCase):
 
     def test_list_orders_domain_read(self):
         sample = [
-            {"id": "o1", "status": "paid", "customer_ref": "c1", "total": 1000, "created_at": "2026-01-01", "product_name": "윙스팬"},
+            {
+                "id": "o1",
+                "status": "paid",
+                "customer_ref": "김민준",
+                "total": 1000,
+                "tracking_no": "KR1",
+                "ordered_at": "2026-01-01",
+                "product_name": "윙스팬",
+            },
         ]
         with self._offline(), patch.object(
             operator_agent.agent.adapter, "list_orders", return_value=(sample, {"http": "mock"})
@@ -416,6 +436,34 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["intent"], "list_orders")
         self.assertEqual(r.get("domain"), "order")
         self.assertEqual(len(r.get("rows") or []), 1)
+        self.assertEqual(
+            r.get("columns"),
+            ["id", "customer_ref", "status", "total", "tracking_no", "ordered_at", "product_name"],
+        )
+
+    def test_list_orders_status_and_customer_filters(self):
+        sample = [
+            {
+                "id": "o1",
+                "status": "shipped",
+                "customer_ref": "문채원",
+                "total": 90000,
+                "tracking_no": "KR200014",
+                "ordered_at": "2026-12-18",
+                "product_name": "캐스캐디아",
+            },
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_orders",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "문채원의 배송중 주문 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_orders")
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("status"), "shipped")
+        self.assertEqual((call_filters or {}).get("q"), "문채원")
 
     def test_list_inquiries_domain_read(self):
         sample = [

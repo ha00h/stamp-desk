@@ -57,6 +57,10 @@ INTENT_SCHEMA = {
         "max_point": {"type": "integer"},
         "point_lt": {"type": "integer"},
         "point_gt": {"type": "integer"},
+        "order_q": {"type": "string"},
+        "min_total": {"type": "integer"},
+        "max_total": {"type": "integer"},
+        "tracking_no": {"type": "string"},
         "status": {"type": "string"},
         "answer": {"type": "string"},
     },
@@ -66,6 +70,7 @@ INTENT_SCHEMA = {
         "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
         "visible", "order_id", "inquiry_id", "member_q",
         "grade", "min_point", "max_point", "point_lt", "point_gt",
+        "order_q", "min_total", "max_total", "tracking_no",
         "status", "answer",
     ],
     "additionalProperties": False,
@@ -104,7 +109,11 @@ SYSTEM = (
     "- grade: 회원 등급 필터(VIP|골드|일반). 'VIP 회원' → grade=VIP.\n"
     "- min_point/max_point/point_lt/point_gt: 포인트 구간 필터. "
     "'포인트 2000 이상 회원' → min_point=2000.\n"
-    "- status: 주문/문의 상태 필터 또는 변경 목표값. 없으면 빈 문자열.\n"
+    "- order_q: 주문 검색어(고객명·운송장·상품명). '문채원의 주문' → order_q=문채원.\n"
+    "- min_total/max_total: 주문 금액 구간. '5만원 이상 주문' → min_total=50000.\n"
+    "- tracking_no: 운송장 번호. 없으면 빈 문자열.\n"
+    "- status: 주문/문의 상태 필터 또는 변경 목표값. "
+    "주문은 paid|shipped|delivered (결제완료·배송중·배송완료). 없으면 빈 문자열.\n"
     "- answer: 문의 답변 본문. 없으면 빈 문자열.\n"
     "- price/stock: 등록·수정 값만. 조회 필터에 쓰지 마라.\n"
     "- min_price/max_price/min_stock/max_stock/stock_lt/stock_gt/visible: 상품 목록 필터. "
@@ -182,6 +191,27 @@ MEMBER_Q_STOP = {
     "보여줘", "알려줘", "전부", "전체", "모든", "멤버", "고객", "회원",
     "등급", "포인트", "이름", "이메일", "메일",
 }
+ORDER_Q_STOP = {
+    "목록", "리스트", "현황", "조회", "정보", "내역", "내역을", "검색",
+    "찾아", "찾아줘", "가져와", "가져와줘", "보여줘", "알려줘",
+    "전부", "전체", "모든", "주문", "오더", "상태", "금액", "합계",
+}
+# 주문 상태 한국어 → 샵 코드 (adapter.orders.STATUS_ALIASES 와 맞춤)
+ORDER_STATUS_WORDS = (
+    ("배송완료", "delivered"),
+    ("배달완료", "delivered"),
+    ("배송중", "shipped"),
+    ("출고완료", "shipped"),
+    ("발송완료", "shipped"),
+    ("결제완료", "paid"),
+    ("입금완료", "paid"),
+    ("delivered", "delivered"),
+    ("shipped", "shipped"),
+    ("paid", "paid"),
+    ("출고", "shipped"),
+    ("발송", "shipped"),
+    ("결제", "paid"),
+)
 
 HELP_HINT_RE = re.compile(
     r"(방법|어떻게|사용법|절차|뭐\s*할\s*수\s*있|할\s*수\s*있는\s*일|도와줘|"
@@ -420,8 +450,15 @@ def _rule_intent(text: str, products) -> Optional[str]:
         "주문" in t and any(k in t for k in ("상세", "단건", "찾아", "조회해")) and re.search(r"[A-Za-z0-9\-_]{6,}", t)
     ):
         return "get_order"
-    if any(k in t for k in ("주문", "오더")) and any(
-        k in t for k in ("목록", "리스트", "현황", "보여", "알려", "조회", "가져와")
+    if any(k in t for k in ("주문", "오더")) and (
+        any(
+            k in t
+            for k in (
+                "목록", "리스트", "현황", "내역", "보여", "알려", "조회", "가져와",
+                "배송", "결제", "출고", "발송",
+            )
+        )
+        or re.search(r"[가-힣A-Za-z0-9]{2,}\s*의\s*.{0,16}주문", t)
     ):
         return "list_orders"
     if ("문의" in t or "상담" in t) and any(
@@ -1383,6 +1420,10 @@ def _rule_slots(text: str, products) -> dict:
         "max_point": 0,
         "point_lt": 0,
         "point_gt": 0,
+        "order_q": "",
+        "min_total": 0,
+        "max_total": 0,
+        "tracking_no": "",
         "status": "",
         "answer": "",
     }
@@ -1472,11 +1513,67 @@ def _rule_slots(text: str, products) -> dict:
             out["point_lt"] = int(p_lt.group(1).replace(",", ""))
         if p_gt:
             out["point_gt"] = int(p_gt.group(1).replace(",", ""))
+    if "주문" in text or "오더" in text:
+        # 상태: 배송중 주문 / 결제완료 주문
+        compact = text.replace(" ", "")
+        for alias, canon in ORDER_STATUS_WORDS:
+            if alias.replace(" ", "") in compact:
+                out["status"] = canon
+                break
+        # 문채원의 주문 / 문채원의 배송중 주문 / 주문 문채원
+        oq = (
+            re.search(
+                r"([가-힣A-Za-z0-9@._\-]{2,})\s*의\s*(?:.{0,12}?\s*)?주문",
+                text,
+            )
+            or re.search(
+                r"주문\s*(?:검색|찾아(?:서|줘)?|조회)?\s*"
+                r"([가-힣A-Za-z0-9@._\-]{2,})",
+                text,
+            )
+        )
+        if oq:
+            token = oq.group(1).strip()
+            bare = re.sub(r"[은는이가을를의만]$", "", token)
+            if token not in ORDER_Q_STOP and bare not in ORDER_Q_STOP:
+                if not any(alias in token for alias, _ in ORDER_STATUS_WORDS):
+                    out["order_q"] = token
+        # 금액: 50000원 이상 / 5만원 이상 주문
+        t_min = re.search(
+            r"(\d[\d,]*)\s*만\s*원\s*(?:이상|부터|초과)",
+            text,
+        ) or re.search(
+            r"(\d[\d,]*)\s*원\s*(?:이상|부터|초과)",
+            text,
+        )
+        t_max = re.search(
+            r"(\d[\d,]*)\s*만\s*원\s*(?:이하|까지)",
+            text,
+        ) or re.search(
+            r"(\d[\d,]*)\s*원\s*(?:이하|까지)",
+            text,
+        )
+        if t_min and any(k in text for k in ("주문", "오더")):
+            n = int(t_min.group(1).replace(",", ""))
+            if "만" in t_min.group(0):
+                n *= 10000
+            out["min_total"] = n
+        if t_max and any(k in text for k in ("주문", "오더")):
+            n = int(t_max.group(1).replace(",", ""))
+            if "만" in t_max.group(0):
+                n *= 10000
+            out["max_total"] = n
+        tr = re.search(
+            r"(?:운송장|송장|트래킹)\s*(?:번호)?\s*[:#]?\s*([A-Za-z0-9\-_]{4,})",
+            text,
+        )
+        if tr:
+            out["tracking_no"] = tr.group(1)
     st = re.search(
         r"상태\s*(?:를|을|는|가)?\s*([A-Za-z가-힣0-9_\-]+)",
         text,
     )
-    if st:
+    if st and not out.get("status"):
         out["status"] = st.group(1)
     if any(k in text for k in ("답변", "답장", "회신")):
         ans = re.search(r"(?:답변|답장|회신)\s*(?:은|는|:)?\s*[「\"']?(.+?)[」\"']?\s*$", text)
@@ -1787,6 +1884,14 @@ def _slot_summary(slots: dict) -> str:
         parts.append(f"point_lt={slots['point_lt']}")
     if slots.get("point_gt"):
         parts.append(f"point_gt={slots['point_gt']}")
+    if slots.get("order_q"):
+        parts.append(f"order_q={slots['order_q']}")
+    if slots.get("min_total"):
+        parts.append(f"min_total={slots['min_total']}")
+    if slots.get("max_total"):
+        parts.append(f"max_total={slots['max_total']}")
+    if slots.get("tracking_no"):
+        parts.append(f"tracking_no={slots['tracking_no']}")
     if slots.get("status"):
         parts.append(f"status={slots['status']}")
     if slots.get("answer"):
@@ -1824,6 +1929,10 @@ def _empty_slots():
         "max_point": 0,
         "point_lt": 0,
         "point_gt": 0,
+        "order_q": "",
+        "min_total": 0,
+        "max_total": 0,
+        "tracking_no": "",
         "status": "",
         "answer": "",
     }
@@ -1948,8 +2057,18 @@ def _scrub_domain_read_slots(intent: str, slots: dict, think: Optional[list] = N
         out["member_q"] = ""
         out["inquiry_id"] = ""
         out["answer"] = ""
+        # 상태 별칭 정규화
+        if out.get("status"):
+            from ..adapter import orders as order_adapter
+            out["status"] = order_adapter.normalize_status(out["status"])
+        oq = (out.get("order_q") or "").strip()
+        if oq:
+            bare = re.sub(r"[은는이가을를의만]$", "", oq)
+            if oq in ORDER_Q_STOP or bare in ORDER_Q_STOP:
+                out["order_q"] = ""
     elif intent in ("list_inquiries", "get_inquiry"):
         out["member_q"] = ""
+        out["order_q"] = ""
         out["order_id"] = ""
     if cleared and think is not None:
         think.append(f"도메인 조회용으로 상품 슬롯 제거: {', '.join(cleared)}")

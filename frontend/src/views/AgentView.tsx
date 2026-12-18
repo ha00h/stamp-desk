@@ -152,6 +152,8 @@ const COL_LABELS: Record<string, string> = {
   grade: '등급',
   point: '포인트',
   created_at: '생성',
+  ordered_at: '주문일',
+  tracking_no: '운송장',
   status: '상태',
   customer_ref: '고객',
   total: '합계',

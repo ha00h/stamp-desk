@@ -17,13 +17,17 @@ COLUMN_ALIASES = {
     "order": {
         "상태": "status",
         "고객": "customer_ref",
+        "회원": "customer_ref",
         "합계": "total",
         "금액": "total",
         "총액": "total",
         "상품": "product_name",
         "상품명": "product_name",
-        "주문일": "created_at",
-        "일자": "created_at",
+        "운송장": "tracking_no",
+        "송장": "tracking_no",
+        "트래킹": "tracking_no",
+        "주문일": "ordered_at",
+        "일자": "ordered_at",
     },
     "inquiry": {
         "상태": "status",
@@ -98,11 +102,24 @@ def member_filters_from_slots(slots: Optional[dict] = None) -> dict:
 
 def order_filters_from_slots(slots: Optional[dict] = None) -> dict:
     slots = slots or {}
+
+    def _int(key):
+        v = slots.get(key)
+        if v in (None, "", 0, "0"):
+            return 0
+        try:
+            return int(str(v).replace(",", ""))
+        except (TypeError, ValueError):
+            return 0
+
     return {
-        "q": (slots.get("q") or "").strip(),
+        "q": (slots.get("order_q") or slots.get("q") or "").strip(),
         "status": (slots.get("status") or "").strip(),
         "order_id": (slots.get("order_id") or "").strip(),
         "customer_ref": (slots.get("customer_ref") or "").strip(),
+        "tracking_no": (slots.get("tracking_no") or "").strip(),
+        "min_total": _int("min_total"),
+        "max_total": _int("max_total"),
     }
 
 
@@ -156,6 +173,14 @@ def ok_list(intent, domain, label, rows, cols, filters, meta, think):
         filt_bits.append(f"포인트<{filters['point_lt']}")
     if filters.get("point_gt"):
         filt_bits.append(f"포인트>{filters['point_gt']}")
+    if filters.get("min_total"):
+        filt_bits.append(f"금액≥{filters['min_total']}")
+    if filters.get("max_total"):
+        filt_bits.append(f"금액≤{filters['max_total']}")
+    if filters.get("tracking_no"):
+        filt_bits.append(f"운송장={filters['tracking_no']}")
+    if filters.get("customer_ref"):
+        filt_bits.append(f"고객={filters['customer_ref']}")
     head = " · ".join(filt_bits)
     if intent.startswith("get_"):
         msg = f"{label} 1건을 가져왔습니다." if rows else f"{label}을(를) 찾지 못했습니다."
