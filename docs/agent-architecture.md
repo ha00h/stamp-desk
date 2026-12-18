@@ -60,7 +60,7 @@ C/U/D는 **승인 카드** 후에만 샵 반영.
 |---|---|---|
 | C | `register_product` | 승인 후 `POST /adapter/products` |
 | U | `update_product`, `adjust_stock` | 승인 후 PATCH / stock adjust |
-| D | `delete_product` | 승인 후 `DELETE /adapter/products/{id}` |
+| D | `delete_product` | 승인 후 `DELETE /adapter/products/{id}` (샵이 405면 `DELETE /api/admin/products/{id}` 폴백) |
 | D(숨김) | `hide_product` | 승인 후 hide (영구 삭제 아님) |
 
 사람이 승인하기 전에는 샵 DB가 바뀌지 않음.
