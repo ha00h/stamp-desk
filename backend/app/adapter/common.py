@@ -53,3 +53,35 @@ def match_text(row, needle, keys):
         if v is not None and n in str(v).lower():
             return True
     return False
+
+
+def normalize_column_list(columns, allowed, defaults):
+    """Whitelist projection columns. Empty → defaults."""
+    allowed_set = set(allowed)
+    defaults = list(defaults)
+    if not columns:
+        return defaults
+    if isinstance(columns, str):
+        raw = [c.strip() for c in columns.split(",") if c.strip()]
+    else:
+        raw = [str(c).strip() for c in columns if str(c).strip()]
+    out = []
+    for c in raw:
+        key = c.lower()
+        if key in allowed_set and key not in out:
+            out.append(key)
+    return out or defaults
+
+
+def take_str_filters(filters, keys):
+    """Keep non-empty string filters for the given keys only."""
+    if not filters:
+        return {}
+    out = {}
+    for k in keys:
+        if k not in filters:
+            continue
+        s = str(filters.get(k) or "").strip()
+        if s:
+            out[k] = s
+    return out

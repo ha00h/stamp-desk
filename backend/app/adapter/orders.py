@@ -1,15 +1,27 @@
 """Order adapter — admin list + adapter get + status update."""
-from .common import AdapterError, call, match_text, project_rows
+from .common import AdapterError, call, match_text, normalize_column_list, project_rows, take_str_filters
 
 COLUMNS = ("id", "status", "customer_ref", "total", "created_at", "product_name")
 ORDER_COLUMNS = COLUMNS
+LIST_COLUMN_KEYS = COLUMNS
+DEFAULT_LIST_COLUMNS = COLUMNS
+LIST_FILTER_KEYS = ("q", "status", "order_id", "customer_ref")
 TOOLS = {"update_order_status"}
+
+
+def normalize_columns(columns=None) -> list:
+    return normalize_column_list(columns, LIST_COLUMN_KEYS, DEFAULT_LIST_COLUMNS)
+
+
+def normalize_filters(filters=None) -> dict:
+    """Order list filters: status, order_id, customer_ref, q."""
+    return take_str_filters(filters, LIST_FILTER_KEYS)
 
 
 def list_orders(filters=None, columns=None):
     """GET /api/admin/orders with optional status / q filters."""
-    f = filters or {}
-    cols = list(columns or COLUMNS)
+    f = normalize_filters(filters)
+    cols = normalize_columns(columns)
     rows = call("GET", "/api/admin/orders")
     if not isinstance(rows, list):
         raise AdapterError("admin orders: expected list")
@@ -26,7 +38,7 @@ def list_orders(filters=None, columns=None):
     meta = {
         "http": "GET /api/admin/orders",
         "domain": "order",
-        "filters": {k: v for k, v in f.items() if v not in ("", None)},
+        "filters": f,
         "columns": cols,
         "count": len(projected),
     }

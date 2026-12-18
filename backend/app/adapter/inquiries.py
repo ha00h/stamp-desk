@@ -1,15 +1,27 @@
 """Customer inquiry adapter — list/get + answer/status writes."""
-from .common import AdapterError, call, match_text, project_rows
+from .common import AdapterError, call, match_text, normalize_column_list, project_rows, take_str_filters
 
 COLUMNS = ("id", "status", "customer_ref", "body", "created_at", "channel")
 INQUIRY_COLUMNS = COLUMNS
+LIST_COLUMN_KEYS = COLUMNS
+DEFAULT_LIST_COLUMNS = COLUMNS
+LIST_FILTER_KEYS = ("q", "status", "inquiry_id", "customer_ref")
 TOOLS = {"answer_inquiry", "update_inquiry_status"}
+
+
+def normalize_columns(columns=None) -> list:
+    return normalize_column_list(columns, LIST_COLUMN_KEYS, DEFAULT_LIST_COLUMNS)
+
+
+def normalize_filters(filters=None) -> dict:
+    """Inquiry list filters: status, inquiry_id, customer_ref, q."""
+    return take_str_filters(filters, LIST_FILTER_KEYS)
 
 
 def list_inquiries(filters=None, columns=None):
     """Prefer adapter inquiries; fall back to admin list."""
-    f = filters or {}
-    cols = list(columns or COLUMNS)
+    f = normalize_filters(filters)
+    cols = normalize_columns(columns)
     http = "GET /adapter/inquiries"
     try:
         rows = call("GET", "/adapter/inquiries")
@@ -31,7 +43,7 @@ def list_inquiries(filters=None, columns=None):
     meta = {
         "http": http,
         "domain": "inquiry",
-        "filters": {k: v for k, v in f.items() if v not in ("", None)},
+        "filters": f,
         "columns": cols,
         "count": len(projected),
     }

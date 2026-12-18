@@ -142,7 +142,7 @@ function sleep(ms: number) {
 }
 
 const COL_LABELS: Record<string, string> = {
-  name: '상품',
+  name: '이름',
   price: '가격',
   stock: '재고',
   category: '카테고리',
@@ -157,6 +157,13 @@ const COL_LABELS: Record<string, string> = {
   body: '내용',
   channel: '채널',
   id: 'ID',
+}
+
+function colLabel(col: string, domain?: string) {
+  if (col === 'name' && (domain === 'product' || !domain)) return '상품'
+  if (col === 'name' && domain === 'member') return '이름'
+  if (col === 'created_at' && domain === 'member') return '가입'
+  return COL_LABELS[col] || col
 }
 
 function visibleLabel(v: number | undefined) {
@@ -182,10 +189,12 @@ function DomainTable({
   rows,
   columns,
   highlight,
+  domain,
 }: {
   rows: Record<string, unknown>[]
   columns?: string[]
   highlight?: 'low' | 'out'
+  domain?: string
 }) {
   const cols =
     columns?.filter((c) => c !== 'id') ??
@@ -197,7 +206,7 @@ function DomainTable({
       <thead>
         <tr>
           {viewCols.map((c) => (
-            <th key={c}>{COL_LABELS[c] || c}</th>
+            <th key={c}>{colLabel(c, domain)}</th>
           ))}
         </tr>
       </thead>
@@ -830,6 +839,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         <DomainTable
           rows={rows}
           columns={r.columns}
+          domain={r.domain || (r.intent === 'inventory' || r.intent?.includes('product') ? 'product' : undefined)}
           highlight={r.intent === 'inventory' ? 'low' : undefined}
         />
       ) : null

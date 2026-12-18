@@ -28,6 +28,8 @@ list_orders = orders.list_orders
 get_order = orders.get_order
 list_inquiries = inquiries.list_inquiries
 get_inquiry = inquiries.get_inquiry
+# 도메인별 filter/columns 정규화는 adapter.members|orders|inquiries.normalize_* 사용
+# 상품은 패키지 루트 normalize_* 가 기본 (하위 호환)
 
 _DOMAINS = (products, members, orders, inquiries)
 

@@ -1,23 +1,104 @@
 """Shared helpers for domain read responses."""
 from typing import Optional
 
+# 한국어 컬럼 힌트 → 도메인 컬럼키
+COLUMN_ALIASES = {
+    "member": {
+        "이메일": "email",
+        "메일": "email",
+        "이름": "name",
+        "성함": "name",
+        "전화": "phone",
+        "휴대폰": "phone",
+        "연락처": "phone",
+        "가입": "created_at",
+        "등록일": "created_at",
+    },
+    "order": {
+        "상태": "status",
+        "고객": "customer_ref",
+        "합계": "total",
+        "금액": "total",
+        "총액": "total",
+        "상품": "product_name",
+        "상품명": "product_name",
+        "주문일": "created_at",
+        "일자": "created_at",
+    },
+    "inquiry": {
+        "상태": "status",
+        "고객": "customer_ref",
+        "내용": "body",
+        "본문": "body",
+        "채널": "channel",
+        "문의일": "created_at",
+        "일자": "created_at",
+    },
+}
 
-def filters_from_slots(slots: Optional[dict] = None) -> dict:
+
+def columns_hint_from_text(domain: str, text: str) -> list:
+    """'이메일만', '상태와 금액만' 같은 문구에서 컬럼 힌트 추출."""
+    t = text or ""
+    if not t:
+        return []
+    aliases = COLUMN_ALIASES.get(domain) or {}
+    hits = []
+    for ko, col in aliases.items():
+        if ko in t and col not in hits:
+            hits.append(col)
+    if not hits:
+        return []
+    # 부분 컬럼 요청 뉘앙스
+    if not any(k in t for k in ("만", "컬럼", "항목", "필드", "만 보여", "만 알려")):
+        # 단일 명확 요청: "회원 이메일 목록"
+        if len(hits) == 1 and any(k in t for k in ("목록", "리스트", "보여", "알려", "가져와")):
+            return hits
+        return []
+    return hits
+
+
+def resolve_columns(domain: str, slots: Optional[dict], text: str, normalize_fn, defaults) -> list:
     slots = slots or {}
-    filters = {}
-    q = (slots.get("member_q") or slots.get("q") or slots.get("name") or "").strip()
-    if q:
-        filters["q"] = q
-    status = (slots.get("status") or "").strip()
-    if status:
-        filters["status"] = status
-    order_id = (slots.get("order_id") or "").strip()
-    inquiry_id = (slots.get("inquiry_id") or "").strip()
-    if order_id:
-        filters["order_id"] = order_id
-    if inquiry_id:
-        filters["inquiry_id"] = inquiry_id
-    return filters
+    raw = slots.get("columns")
+    if raw:
+        return normalize_fn(raw)
+    hinted = columns_hint_from_text(domain, text or "")
+    if hinted:
+        cols = list(hinted)
+        if "id" in defaults and "id" not in cols:
+            cols = ["id"] + cols
+        return normalize_fn(cols)
+    return normalize_fn(None)
+
+
+def member_filters_from_slots(slots: Optional[dict] = None) -> dict:
+    slots = slots or {}
+    return {
+        "q": (slots.get("member_q") or slots.get("q") or "").strip(),
+        "email": (slots.get("email") or "").strip(),
+        "name_like": (slots.get("name_like") or "").strip(),
+    }
+
+
+def order_filters_from_slots(slots: Optional[dict] = None) -> dict:
+    slots = slots or {}
+    return {
+        "q": (slots.get("q") or "").strip(),
+        "status": (slots.get("status") or "").strip(),
+        "order_id": (slots.get("order_id") or "").strip(),
+        "customer_ref": (slots.get("customer_ref") or "").strip(),
+    }
+
+
+def inquiry_filters_from_slots(slots: Optional[dict] = None) -> dict:
+    slots = slots or {}
+    return {
+        "q": (slots.get("q") or "").strip(),
+        "status": (slots.get("status") or "").strip(),
+        "inquiry_id": (slots.get("inquiry_id") or "").strip(),
+        "customer_ref": (slots.get("customer_ref") or "").strip(),
+    }
 
 
 def ask(intent: str, domain: str, message: str, missing, slots: dict):
@@ -37,6 +118,7 @@ def ok_list(intent, domain, label, rows, cols, filters, meta, think):
         think.append(f"도메인={domain} · {meta.get('http')}")
         if filters:
             think.append(f"filters: {filters}")
+        think.append(f"columns: {', '.join(cols)}")
         think.append(f"결과 {len(rows)}건")
     filt_bits = []
     if filters.get("q"):
@@ -47,6 +129,8 @@ def ok_list(intent, domain, label, rows, cols, filters, meta, think):
         filt_bits.append(f"주문={filters['order_id']}")
     if filters.get("inquiry_id"):
         filt_bits.append(f"문의={filters['inquiry_id']}")
+    if filters.get("email"):
+        filt_bits.append(f"이메일={filters['email']}")
     head = " · ".join(filt_bits)
     if intent.startswith("get_"):
         msg = f"{label} 1건을 가져왔습니다." if rows else f"{label}을(를) 찾지 못했습니다."

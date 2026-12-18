@@ -1143,8 +1143,13 @@ def _do_read(
     }
 
 
-def _do_domain_read(intent: str, slots: Optional[dict] = None, think: Optional[list] = None):
-    """회원·주문·문의 조회 — domains/* 핸들러로 위임."""
+def _do_domain_read(
+    intent: str,
+    slots: Optional[dict] = None,
+    think: Optional[list] = None,
+    text: str = "",
+):
+    """회원·주문·문의 조회 — domains/* 핸들러로 위임 (도메인별 filter/columns)."""
     handler = DOMAIN_READ_HANDLERS.get(intent)
     if not handler:
         return {
@@ -1153,7 +1158,7 @@ def _do_domain_read(intent: str, slots: Optional[dict] = None, think: Optional[l
             "intent": intent,
             "message": "지원하지 않는 조회입니다.",
         }
-    return handler(intent, slots=slots, think=think)
+    return handler(intent, slots=slots, think=think, text=text)
 
 
 def _find_product(db, name: str):
@@ -2331,7 +2336,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
 
     if intent in READ_INTENTS:
         if intent in DOMAIN_READ_INTENTS:
-            result = _do_domain_read(intent, slots=out, think=think)
+            result = _do_domain_read(intent, slots=out, think=think, text=text)
             if result.get("mode") == "ask":
                 return _with_meta(
                     result,

@@ -305,6 +305,41 @@ class OperatorAgentTest(unittest.TestCase):
         call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
         self.assertEqual((call_filters or {}).get("q"), "홍길동")
 
+    def test_list_members_email_only_columns(self):
+        sample = [
+            {"id": "m1", "email": "a@x.com", "name": "홍길동"},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_members",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "회원 이메일만 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_members")
+        cols = mock_list.call_args.args[1] if len(mock_list.call_args.args) > 1 else []
+        self.assertEqual(cols, ["id", "email"])
+        self.assertEqual(r.get("columns"), ["id", "email"])
+
+    def test_domain_filter_column_whitelists(self):
+        from app.adapter import members, orders, inquiries, products
+
+        self.assertEqual(
+            members.normalize_filters({"q": "홍", "min_price": 1000, "visible": 1}),
+            {"q": "홍"},
+        )
+        self.assertEqual(
+            orders.normalize_filters({"status": "paid", "stock_lt": 5, "q": ""}),
+            {"status": "paid"},
+        )
+        self.assertEqual(
+            inquiries.normalize_filters({"status": "open", "name_like": "x"}),
+            {"status": "open"},
+        )
+        self.assertIn("visible", products.normalize_columns(["id", "name", "visible"]))
+        self.assertEqual(members.normalize_columns(["email", "hack"]), ["email"])
+        self.assertEqual(orders.normalize_columns(["status", "total"]), ["status", "total"])
+
     def test_list_orders_domain_read(self):
         sample = [
             {"id": "o1", "status": "paid", "customer_ref": "c1", "total": 1000, "created_at": "2026-01-01", "product_name": "윙스팬"},
