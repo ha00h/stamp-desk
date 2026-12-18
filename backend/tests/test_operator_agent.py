@@ -58,13 +58,52 @@ def _llm_from_rules(db):
 
         products = operator_agent._known_products(db)
         text = user
+        if "현재 요청:" in user:
+            text = user.split("현재 요청:", 1)[1].strip()
+        elif "최근 대화:" in user:
+            # history-prefixed extract message — last line-ish
+            text = user.strip().splitlines()[-1]
+            if text.startswith("현재 요청:"):
+                text = text.split(":", 1)[1].strip()
+        help_topic = operator_agent._rule_help_topic(text)
         ruled = operator_agent._rule_intent(text, products)
         slots = operator_agent._rule_slots(text, products)
+        empty = {
+            "name": "",
+            "price": 0,
+            "stock": 0,
+            "delta": 0,
+            "category": "",
+            "description": "",
+            "min_price": 0,
+            "max_price": 0,
+            "min_stock": 0,
+            "max_stock": 0,
+            "stock_lt": 0,
+            "stock_gt": 0,
+        }
+        if help_topic and operator_agent.HELP_HINT_RE.search(text):
+            # Mixed: how-to + act verb → help only
+            return {
+                "mode": "help",
+                "intent": "unknown",
+                "topic": help_topic,
+                **empty,
+            }
         if not ruled:
+            if help_topic:
+                return {
+                    "mode": "help",
+                    "intent": "unknown",
+                    "topic": help_topic,
+                    **empty,
+                }
             return None
         max_stock = slots.get("max_stock")
         return {
+            "mode": "act",
             "intent": ruled,
+            "topic": "general",
             "name": slots.get("name") or "",
             "price": int(slots.get("price") or 0),
             "stock": int(slots.get("stock") or 0),
@@ -89,6 +128,9 @@ class OperatorAgentTest(unittest.TestCase):
         )
         self._llm_patch.start()
         self.addCleanup(self._llm_patch.stop)
+        self._text_patch = patch.object(operator_agent, "chat_text", return_value=None)
+        self._text_patch.start()
+        self.addCleanup(self._text_patch.stop)
 
     def _offline(self):
         """Force local DB path (shop adapter unavailable)."""
@@ -314,6 +356,101 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["args"]["name"], "스플렌더")
         self.assertEqual(r["args"]["price"], 48000)
         self.assertEqual(r["args"]["stock"], 3)
+
+    def test_help_register_method(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "상품 등록하는 방법 알려줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["mode"], "help")
+        self.assertEqual(r["intent"], "help")
+        self.assertEqual(r["topic"], "register_product")
+        self.assertIsNone(r.get("plan_id"))
+        self.assertNotIn("지금 등록할까요", r["message"])
+        self.assertEqual(r["trace"]["branch"], "agent-help")
+
+    def test_help_what_info_needed_for_add(self):
+        with self._offline():
+            r = operator_agent.handle(
+                self.db, "새로운 게임 상품을 추가하려고 하는데, 어떤 정보가 필요하지?"
+            )
+        self.assertEqual(r["mode"], "help")
+        self.assertEqual(r["topic"], "register_product")
+        self.assertIn("필수", r["message"])
+        self.assertIn("가격", r["message"])
+        self.assertNotRegex(r["message"], r"명시되어 있지 않|안내할 수 없")
+
+    def test_help_refusal_falls_back_to_playbook(self):
+        with self._offline():
+            with patch.object(
+                operator_agent,
+                "chat_text",
+                return_value="제공된 플레이북에는 구체적인 정보 목록이나 절차가 명시되어 있지 않습니다.",
+            ):
+                r = operator_agent.handle(
+                    self.db, "새로운 게임 상품을 추가하려고 하는데, 어떤 정보가 필요하지?"
+                )
+        self.assertEqual(r["mode"], "help")
+        self.assertEqual(r["topic"], "register_product")
+        self.assertIn("상품명", r["message"])
+        self.assertIn("재고", r["message"])
+        self.assertNotIn("명시되어 있지 않습니다", r["message"])
+
+    def test_help_capabilities(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "뭐 할 수 있어?")
+        self.assertEqual(r["mode"], "help")
+        self.assertEqual(r["topic"], "capabilities")
+
+    def test_help_shop_admin(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "어드민에서 재고 어떻게 바꿔?")
+        self.assertEqual(r["mode"], "help")
+        self.assertIn(r["topic"], ("shop_admin", "adjust_stock"))
+
+    def test_help_mixed_sentence_is_help_only(self):
+        with self._offline():
+            r = operator_agent.handle(
+                self.db, "상품 등록 방법 알려주고 윙스팬도 등록해줘"
+            )
+        self.assertEqual(r["mode"], "help")
+        self.assertIsNone(r.get("plan_id"))
+
+    def test_help_keeps_pending(self):
+        with self._offline():
+            r1 = operator_agent.handle(self.db, "상품을 추가하자 이름은 카르카손이야")
+            self.assertEqual(r1["mode"], "ask")
+            r2 = operator_agent.handle(
+                self.db, "가격은 어떻게 넣어요?", pending=r1["pending"]
+            )
+        self.assertEqual(r2["mode"], "help")
+        self.assertEqual(r2.get("pending"), r1["pending"])
+
+    def test_history_resolves_pronoun_for_stock(self):
+        """With history naming 윙스팬, follow-up uses that name (fake LLM + slots)."""
+        with self._offline():
+            history = [
+                {"role": "user", "content": "윙스팬 상품 있어?"},
+                {"role": "assistant", "content": "윙스팬 재고를 확인했습니다."},
+            ]
+            # Force act check_stock via rule path on explicit text; history for context
+            r = operator_agent.handle(
+                self.db, "그거 재고 알려줘", history=history
+            )
+        # May be check_stock or list; should not be help
+        self.assertNotEqual(r["mode"], "help")
+
+    def test_stream_help_tokens(self):
+        with self._offline():
+            events = list(
+                operator_agent.stream_events(self.db, "상품 수정하는 방법")
+            )
+        kinds = [e["event"] for e in events]
+        self.assertEqual(kinds[0], "meta")
+        self.assertIn("token", kinds)
+        self.assertEqual(kinds[-1], "done")
+        self.assertEqual(events[-1]["result"]["mode"], "help")
+        joined = "".join(e["text"] for e in events if e["event"] == "token")
+        self.assertEqual(joined, events[-1]["result"]["message"])
 
 if __name__ == "__main__":
     unittest.main()

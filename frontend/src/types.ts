@@ -78,8 +78,9 @@ export type OperatorPending = {
 
 export type OperatorChatResult = {
   ok: boolean
-  mode?: 'read' | 'write' | 'ask'
+  mode?: 'read' | 'write' | 'ask' | 'help'
   intent?: string
+  topic?: string
   message?: string
   tool?: string
   args?: {
@@ -107,6 +108,11 @@ export type OperatorChatResult = {
     source: string
     decision?: string
   }
+}
+
+export type ChatHistoryTurn = {
+  role: 'user' | 'assistant'
+  content: string
 }
 
 export type ConsoleView = 'inbox' | 'chat' | 'metrics' | 'products' | 'operator' | 'admin'

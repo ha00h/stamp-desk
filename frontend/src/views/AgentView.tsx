@@ -7,9 +7,10 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { api, jsonBody, parseJsonList } from '../api'
+import { api, apiSse, parseJsonList } from '../api'
 import { formatWon } from '../lib/labels'
 import type {
+  ChatHistoryTurn,
   InboxCard,
   OperatorChatResult,
   OperatorDiff,
@@ -30,12 +31,17 @@ type Props = {
 }
 
 const MODEL_LABEL = 'Qwen3.5-9B'
+const HISTORY_MAX = 12
 const EXAMPLES = [
+  '상품 등록하는 방법 알려줘',
   '상품 리스트 가져와',
   '재고가 10개 미만인 상품의 이름만 알려줘',
-  '50000원 보다 비싼 상품만 보여줘',
   '윙스팬 55000원 재고 10개로 등록해줘',
 ]
+
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms))
+}
 
 const COL_LABELS: Record<string, string> = {
   name: '상품',
@@ -185,10 +191,45 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const composingRef = useRef(false)
   const clearAfterComposeRef = useRef(false)
   const pendingRef = useRef<OperatorPending | null>(null)
+  const historyRef = useRef<ChatHistoryTurn[]>([])
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [log])
+
+  function pushHistory(role: 'user' | 'assistant', content: string) {
+    const text = content.trim()
+    if (!text) return
+    historyRef.current = [...historyRef.current, { role, content: text }].slice(-HISTORY_MAX)
+  }
+
+  async function typewriterInto(
+    id: string,
+    full: string,
+    after?: ReactNode,
+    msPerChar = 18,
+  ) {
+    let shown = ''
+    for (const ch of full) {
+      shown += ch
+      replace(
+        id,
+        <div>
+          {shown}
+          <span className="stream-cursor">▍</span>
+          {after}
+        </div>,
+      )
+      await sleep(msPerChar)
+    }
+    replace(
+      id,
+      <div>
+        {full}
+        {after}
+      </div>,
+    )
+  }
 
   useEffect(() => {
     focusComposer()
@@ -389,14 +430,157 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     }
   }
 
+  async function applyActResult(loadingId: string, r: OperatorChatResult) {
+    if (r.mode === 'help') {
+      pendingRef.current = r.pending ?? pendingRef.current
+      const msg = r.message || ''
+      pushHistory('assistant', msg)
+      await typewriterInto(
+        loadingId,
+        msg,
+        <ThinkBlock think={r.think} trace={r.trace} />,
+        12,
+      )
+      return
+    }
+
+    if (r.mode === 'read' && r.ok) {
+      pendingRef.current = null
+      const msg = r.message || ''
+      const table =
+        r.products?.length ? (
+          <ProductTable
+            products={r.products}
+            columns={r.columns}
+            highlight={r.intent === 'inventory' ? 'low' : undefined}
+          />
+        ) : null
+      pushHistory(
+        'assistant',
+        msg + (r.products?.length ? ` (상품 ${r.products.length}건)` : ''),
+      )
+      await typewriterInto(
+        loadingId,
+        msg,
+        <>
+          <ThinkBlock think={r.think} trace={r.trace} />
+          {table}
+        </>,
+        12,
+      )
+      return
+    }
+
+    if (r.mode === 'ask' || !r.ok) {
+      pendingRef.current = r.pending ?? null
+      const msg = r.message || '요청을 이해하지 못했습니다. 다시 말씀해 주세요.'
+      pushHistory('assistant', msg)
+      await typewriterInto(
+        loadingId,
+        msg,
+        <ThinkBlock think={r.think} trace={r.trace} />,
+        12,
+      )
+      return
+    }
+
+    if (r.mode === 'write' && r.args && r.plan_id) {
+      pendingRef.current = null
+      setImageUrl('')
+      const a = r.args
+      const planId = r.plan_id
+      const diff = r.diff
+      const think = r.think
+      const trace = r.trace
+      const preface = r.message || 'C/U/D 변경안입니다. 승인해야 샵 DB에 반영됩니다.'
+      pushHistory(
+        'assistant',
+        `승인 대기: ${r.intent || 'write'} ${a.name || ''}`.trim(),
+      )
+
+      const renderApproval = (state: 'pending' | 'approved' | 'rejected') => (
+        <div
+          className={`agent-approval-card${
+            state === 'approved' ? ' stamped' : state === 'rejected' ? ' rejected' : ''
+          }`}
+        >
+          <div
+            className={`stamp-mark ${
+              state === 'pending' ? 'pending' : state === 'approved' ? 'approved' : 'rejected'
+            }`}
+          >
+            {state === 'pending' ? '미승인' : state === 'approved' ? '승인' : '반려'}
+          </div>
+          <b>승인 직전 — 요청 항목 변경</b>
+          <ThinkBlock think={think} trace={trace} />
+          {diff ? <ChangeDiff diff={diff} /> : null}
+          {a.image_url ? (
+            <>
+              <br />
+              <img
+                src={a.image_url}
+                alt=""
+                style={{ width: '100%', borderRadius: 12, marginTop: 8 }}
+              />
+            </>
+          ) : null}
+          <br />
+          {state === 'pending' ? (
+            <>
+              <span style={{ color: '#6f6a63', fontSize: 13 }}>
+                위 변경만 승인하면 한판 즐겨봐에 반영됩니다.
+              </span>
+              <div className="actions">
+                <button
+                  className="approve"
+                  onClick={async () => {
+                    await onDecide(planId, 'approve')
+                    replace(loadingId, renderApproval('approved'))
+                    add('승인했습니다. 쇼핑몰에 반영했어요.')
+                    onRefresh()
+                  }}
+                >
+                  승인
+                </button>
+                <button
+                  className="reject"
+                  onClick={async () => {
+                    await onDecide(planId, 'reject')
+                    replace(loadingId, renderApproval('rejected'))
+                    add('반려했습니다. 반영하지 않았어요.')
+                  }}
+                >
+                  반려
+                </button>
+              </div>
+            </>
+          ) : (
+            <span style={{ color: '#6f6a63', fontSize: 13 }}>
+              {state === 'approved'
+                ? '승인된 카드입니다. 변경이 반영되었습니다.'
+                : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
+            </span>
+          )}
+        </div>
+      )
+
+      await typewriterInto(loadingId, preface, null, 10)
+      replace(loadingId, renderApproval('pending'))
+      return
+    }
+
+    replace(loadingId, r.message || '요청을 처리하지 못했습니다.')
+    if (r.message) pushHistory('assistant', r.message)
+  }
+
   async function send(raw?: string) {
     const value = (raw ?? text).trim()
     if (!value || busy) return
-    // IME가 compositionend로 마지막 음절을 다시 넣을 수 있어 플래그로 한 번 더 비움
     clearAfterComposeRef.current = composingRef.current
     clearComposer()
     focusComposer()
     add(value, 'right')
+    pushHistory('user', value)
 
     if (value.includes('승인 대기')) {
       await fetchQueue('yellow', false)
@@ -411,127 +595,80 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     setBusy(true)
     const loadingId = add('운영 요청을 해석하는 중입니다…', 'left', true)
+    let streamed = ''
+    const box: { result: OperatorChatResult | null; mode: string } = {
+      result: null,
+      mode: '',
+    }
+
     try {
-      const r = await api<OperatorChatResult>(
-        '/operator/chat',
-        jsonBody({
+      await apiSse(
+        '/operator/chat/stream',
+        {
           text: value,
           image_url: imageUrl,
           pending: pendingRef.current,
-        }),
+          history: historyRef.current.slice(0, -1),
+        },
+        {
+          onEvent: (event, data) => {
+            const d = data as Record<string, unknown>
+            if (event === 'meta') {
+              box.mode = String(d.mode || '')
+              if (box.mode === 'help') {
+                replace(
+                  loadingId,
+                  <div>
+                    <span className="stream-cursor">▍</span>
+                  </div>,
+                )
+              }
+            } else if (event === 'token') {
+              streamed += String(d.text || '')
+              replace(
+                loadingId,
+                <div>
+                  {streamed}
+                  <span className="stream-cursor">▍</span>
+                </div>,
+              )
+            } else if (event === 'result' || event === 'done') {
+              if (d.result && typeof d.result === 'object') {
+                box.result = d.result as OperatorChatResult
+              }
+            }
+          },
+        },
+        { timeoutMs: 90_000 },
       )
 
-      if (r.mode === 'read' && r.ok) {
-        pendingRef.current = null
-        replace(
-          loadingId,
-          <div>
-            {r.message}
-            <ThinkBlock think={r.think} trace={r.trace} />
-            {r.products?.length ? (
-              <ProductTable
-                products={r.products}
-                columns={r.columns}
-                highlight={r.intent === 'inventory' ? 'low' : undefined}
-              />
-            ) : null}
-          </div>,
-        )
+      const finalResult = box.result
+      if ((finalResult && finalResult.mode === 'help') || box.mode === 'help') {
+        const r = finalResult
+        if (r) {
+          pendingRef.current = r.pending ?? pendingRef.current
+          const msg = r.message || streamed
+          pushHistory('assistant', msg)
+          replace(
+            loadingId,
+            <div>
+              {msg}
+              <ThinkBlock think={r.think} trace={r.trace} />
+            </div>,
+          )
+          return
+        }
+        pushHistory('assistant', streamed)
+        replace(loadingId, streamed || '안내를 가져오지 못했습니다.')
         return
       }
 
-      if (r.mode === 'ask' || !r.ok) {
-        pendingRef.current = r.pending ?? null
-        replace(
-          loadingId,
-          <div>
-            {r.message || '요청을 이해하지 못했습니다. 다시 말씀해 주세요.'}
-            <ThinkBlock think={r.think} trace={r.trace} />
-          </div>,
-        )
+      if (finalResult) {
+        await applyActResult(loadingId, finalResult)
         return
       }
 
-      if (r.mode === 'write' && r.args && r.plan_id) {
-        pendingRef.current = null
-        setImageUrl('')
-        const a = r.args
-        const planId = r.plan_id
-        const diff = r.diff
-        const think = r.think
-        const trace = r.trace
-
-        const renderApproval = (state: 'pending' | 'approved' | 'rejected') => (
-          <div
-            className={`agent-approval-card${
-              state === 'approved' ? ' stamped' : state === 'rejected' ? ' rejected' : ''
-            }`}
-          >
-            <div
-              className={`stamp-mark ${
-                state === 'pending' ? 'pending' : state === 'approved' ? 'approved' : 'rejected'
-              }`}
-            >
-              {state === 'pending' ? '미승인' : state === 'approved' ? '승인' : '반려'}
-            </div>
-            <b>승인 직전 — 요청 항목 변경</b>
-            <ThinkBlock think={think} trace={trace} />
-            {diff ? <ChangeDiff diff={diff} /> : null}
-            {a.image_url ? (
-              <>
-                <br />
-                <img
-                  src={a.image_url}
-                  alt=""
-                  style={{ width: '100%', borderRadius: 12, marginTop: 8 }}
-                />
-              </>
-            ) : null}
-            <br />
-            {state === 'pending' ? (
-              <>
-                <span style={{ color: '#6f6a63', fontSize: 13 }}>
-                  위 변경만 승인하면 한판 즐겨봐에 반영됩니다.
-                </span>
-                <div className="actions">
-                  <button
-                    className="approve"
-                    onClick={async () => {
-                      await onDecide(planId, 'approve')
-                      replace(loadingId, renderApproval('approved'))
-                      add('승인했습니다. 쇼핑몰에 반영했어요.')
-                      onRefresh()
-                    }}
-                  >
-                    승인
-                  </button>
-                  <button
-                    className="reject"
-                    onClick={async () => {
-                      await onDecide(planId, 'reject')
-                      replace(loadingId, renderApproval('rejected'))
-                      add('반려했습니다. 반영하지 않았어요.')
-                    }}
-                  >
-                    반려
-                  </button>
-                </div>
-              </>
-            ) : (
-              <span style={{ color: '#6f6a63', fontSize: 13 }}>
-                {state === 'approved'
-                  ? '승인된 카드입니다. 변경이 반영되었습니다.'
-                  : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
-              </span>
-            )}
-          </div>
-        )
-
-        replace(loadingId, renderApproval('pending'))
-        return
-      }
-
-      replace(loadingId, r.message || '요청을 처리하지 못했습니다.')
+      replace(loadingId, streamed || '요청을 처리하지 못했습니다.')
     } catch (err) {
       replace(
         loadingId,
@@ -587,7 +724,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             <div className="agent-empty">
               <div className="agent-empty-title">무엇을 처리할까요?</div>
               <div className="agent-empty-sub">
-                조회는 바로 보여주고, 등록·재고 변경은 승인 직전 카드까지 만듭니다.
+                사용법도 물어볼 수 있고, 조회는 바로, 등록·변경은 승인 카드로 진행합니다.
               </div>
             </div>
           ) : (

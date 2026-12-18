@@ -1,9 +1,11 @@
 """FastAPI entrypoint. Run: uvicorn app.main:app --reload (from backend/)"""
+import json
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 from pydantic import BaseModel
+from typing import List, Optional
 from .db import DB, uid, now
 from .seed import seed, TENANT
 from . import service, simulator, pipeline
@@ -231,17 +233,43 @@ def operator_request(body: OperatorIn):
                                actions, [doc["id"]] if doc else [], model="operator")
     return {"inquiry_id": iid, "plan": plan, "preview": body.dict()}
 
+class ChatHistoryTurn(BaseModel):
+    role: str
+    content: str
+
 class OperatorChatIn(BaseModel):
     text: str
     image_url: str = ""
     pending: object = None
+    history: Optional[List[ChatHistoryTurn]] = None
 
 @app.post("/operator/chat")
 def operator_chat(body: OperatorChatIn):
     """에이전트 전용 분기: 조회는 즉시, 변경은 승인 직전. 고객 문의 파이프라인과 분리."""
     from . import operator_agent
     pending = body.pending if isinstance(body.pending, dict) else None
-    return operator_agent.handle(db, body.text, body.image_url or "", pending=pending)
+    history = [t.dict() for t in (body.history or [])]
+    return operator_agent.handle(
+        db, body.text, body.image_url or "", pending=pending, history=history
+    )
+
+
+@app.post("/operator/chat/stream")
+def operator_chat_stream(body: OperatorChatIn):
+    """SSE: help는 token 스트림, act는 result 한 번에."""
+    from . import operator_agent
+    pending = body.pending if isinstance(body.pending, dict) else None
+    history = [t.dict() for t in (body.history or [])]
+
+    def gen():
+        for ev in operator_agent.stream_events(
+            db, body.text, body.image_url or "", pending=pending, history=history
+        ):
+            name = ev.get("event", "message")
+            payload = {k: v for k, v in ev.items() if k != "event"}
+            yield f"event: {name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(gen(), media_type="text/event-stream")
 
 
 def _spa_index():

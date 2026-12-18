@@ -1,25 +1,31 @@
 """Agent-tab router for shop operations (not customer inquiry pipeline).
 
 Branches:
+  help  — how-to / capabilities: explain only, no plan, no execute offer
   read  — list/inventory/check_stock: answer immediately, no approval
   write — register/update/stock/hide: approval card then adapter
   ask   — missing slots: clarify and wait for next turn
 """
 import re
-from typing import Optional
-from . import adapter, service
+from typing import Iterator, List, Optional
+from . import adapter, help_playbook, service
 from .db import uid, now
-from .llm import chat_json
+from .llm import chat_json, chat_text, iter_text_chunks
 from .seed import TENANT
 
 READ_INTENTS = ("list_products", "inventory", "check_stock")
 WRITE_INTENTS = ("register_product", "update_product", "adjust_stock", "hide_product")
 ALL_INTENTS = READ_INTENTS + WRITE_INTENTS + ("unknown",)
+HELP_TOPICS = help_playbook.HELP_TOPICS
+HISTORY_MAX_TURNS = 12
+HISTORY_MAX_CHARS = 6000
 
 INTENT_SCHEMA = {
     "type": "object",
     "properties": {
+        "mode": {"type": "string", "enum": ["act", "help"]},
         "intent": {"type": "string", "enum": list(ALL_INTENTS)},
+        "topic": {"type": "string", "enum": list(HELP_TOPICS)},
         "name": {"type": "string"},
         "price": {"type": "integer"},
         "stock": {"type": "integer"},
@@ -34,7 +40,8 @@ INTENT_SCHEMA = {
         "stock_gt": {"type": "integer"},
     },
     "required": [
-        "intent", "name", "price", "stock", "delta", "category", "description",
+        "mode", "intent", "topic",
+        "name", "price", "stock", "delta", "category", "description",
         "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
     ],
     "additionalProperties": False,
@@ -42,7 +49,15 @@ INTENT_SCHEMA = {
 
 SYSTEM = (
     "너는 쇼핑몰 운영 에이전트다. 고객 상담이 아니라 판매자 운영 요청만 다룬다.\n"
-    "반드시 먼저 CRUD 관점으로 문장을 분석한 뒤 intent를 고른다.\n"
+    "먼저 mode를 고른다.\n"
+    "- help: 사용법·방법·어떻게·뭐 할 수 있어·어드민 절차·승인 의미 등 **설명만** 원할 때. "
+    "실행(등록해줘/수정해/재고 알려줘)이 아니라 안내 질문.\n"
+    "- act: 실제 조회·등록·수정·재고·비공개를 **수행**하려는 요청.\n"
+    "방법+실행이 한 문장에 있으면 mode=help만 선택한다(실행은 다음 턴).\n"
+    "mode=help이면 topic을 고르고 intent는 unknown으로 둬도 된다.\n"
+    "topic: register_product|update_product|adjust_stock|hide_product|list_products|"
+    "approval|shop_admin|capabilities|general\n"
+    "mode=act이면 CRUD intent를 고른다.\n"
     "CRUD 매핑:\n"
     "- R(조회): list_products, inventory, check_stock → 즉시 조회만, DB 변경 없음\n"
     "- C(생성): register_product → 승인 후 등록\n"
@@ -57,6 +72,7 @@ SYSTEM = (
     "- adjust_stock: 재고 증감\n"
     "- hide_product: 비공개\n"
     "- unknown: 판단 불가\n"
+    "대화 기록이 있으면 '그거/방금/그 상품' 등 지시어를 기록으로 해소해 name 등에 반영한다.\n"
     "필드 규칙:\n"
     "- name: 실제 상품명만. 문장 전체·숫자만·요청문은 절대 name에 넣지 마라. 없으면 빈 문자열.\n"
     "- price/stock: 등록·수정에서 설정할 값만. 조회 필터에 쓰지 마라.\n"
@@ -67,6 +83,15 @@ SYSTEM = (
     "- category: 사용자가 명시한 가족·전략·협력·모험·경영만. 추측하지 말고 없으면 빈 문자열.\n"
     "- delta: 재고 증감만. 없으면 0.\n"
     "조회(R)는 상품명이 필요 없을 수 있다. check_stock·C/U/D는 상품명이 필요하다."
+)
+
+HELP_SYSTEM = (
+    "너는 Stamp Desk 운영 도우미다. 아래 플레이북 근거만으로 한국어로 짧게 설명한다.\n"
+    "플레이북에 필수·선택 정보가 있으면 그 목록을 그대로 답한다.\n"
+    "금지: '플레이북에 없다', '명시되어 있지 않다', '안내할 수 없다'처럼 거절하기, "
+    "등록/수정 실행, 승인 카드 생성, '지금 등록할까요?' 같은 실행 제안, "
+    "플레이북에 없는 새 절차 창작, raw SQL 실행 주장.\n"
+    "가능하면 플레이북에 있는 예시 문장 1개를 포함한다."
 )
 
 # R 전용: intent 확정 후 LLM이 filters/columns 스펙을 채움 (SQL은 참고용)
@@ -114,6 +139,103 @@ ALLOWED_READ_COLS = ("id", "name", "price", "stock", "category")
 NOISE_NAMES = {
     "새로운", "상품", "신규", "신상", "이거", "저거", "그거", "게임", "이름", "가격", "재고",
 }
+
+HELP_HINT_RE = re.compile(
+    r"(방법|어떻게|사용법|절차|뭐\s*할\s*수\s*있|할\s*수\s*있는\s*일|도와줘|"
+    r"설명(?:해|해\s*줘)?|가이드|어드민|관리자|"
+    r"어떤\s*정보|정보가\s*필요|필요하|알려면|하려고\s*하는데)"
+)
+ACT_HINT_RE = re.compile(
+    r"(등록해|수정해|바꿔|올려|줄여|숨겨|비공개|가져와|보여줘|리스트|재고\s*알려|"
+    r"원으로|개로\s*등록)"
+)
+HELP_REFUSAL_RE = re.compile(
+    r"(명시되어\s*있지\s*않|플레이북에는.{0,24}없|안내할\s*수\s*없|"
+    r"근거에\s*따라.{0,20}없|구체적인\s*정보\s*목록.{0,12}없)"
+)
+
+
+def _normalize_history(history) -> List[dict]:
+    """Keep last N user/assistant text turns within char budget."""
+    if not history or not isinstance(history, list):
+        return []
+    out = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = (item.get("content") or "").strip()
+        if role not in ("user", "assistant") or not content:
+            continue
+        out.append({"role": role, "content": content[:800]})
+    out = out[-HISTORY_MAX_TURNS:]
+    total = 0
+    trimmed = []
+    for turn in reversed(out):
+        total += len(turn["content"])
+        if total > HISTORY_MAX_CHARS and trimmed:
+            break
+        trimmed.append(turn)
+    trimmed.reverse()
+    return trimmed
+
+
+def _history_block(history: List[dict]) -> str:
+    if not history:
+        return ""
+    lines = []
+    for t in history:
+        label = "사용자" if t["role"] == "user" else "어시스턴트"
+        lines.append(f"{label}: {t['content']}")
+    return "최근 대화:\n" + "\n".join(lines) + "\n\n"
+
+
+def _extract_user_message(text: str, history: List[dict]) -> str:
+    block = _history_block(history)
+    if not block:
+        return text
+    return block + f"현재 요청: {text}"
+
+
+def _rule_help_topic(text: str) -> Optional[str]:
+    """Keyword help fallback. Returns topic or None if not clearly help."""
+    t = text.strip()
+    if not t:
+        return None
+    # clear act verbs without how-to → not help
+    if ACT_HINT_RE.search(t) and not HELP_HINT_RE.search(t):
+        return None
+    if not HELP_HINT_RE.search(t) and "뭐 할" not in t:
+        return None
+    if any(k in t for k in ("뭐 할 수", "할 수 있")) and not any(
+        k in t for k in ("등록", "추가", "수정", "재고")
+    ):
+        return "capabilities"
+    if any(k in t for k in ("어드민", "관리자", "어드민에서")):
+        return "shop_admin"
+    if any(k in t for k in ("승인", "처리안")):
+        return "approval"
+    if any(k in t for k in ("등록", "추가")):
+        return "register_product"
+    if any(k in t for k in ("수정", "변경", "바꿔")):
+        return "update_product"
+    if "재고" in t and any(k in t for k in ("방법", "어떻게", "조정")):
+        return "adjust_stock"
+    if any(k in t for k in ("비공개", "숨김", "숨겨")):
+        return "hide_product"
+    if any(k in t for k in ("조회", "목록", "리스트", "필터")):
+        return "list_products"
+    return "general"
+
+
+def _refine_help_topic(text: str, topic: str) -> str:
+    """Prefer concrete CRUD topic over general/capabilities when keywords match."""
+    hinted = _rule_help_topic(text)
+    if hinted and hinted not in ("general", "capabilities"):
+        return hinted
+    if topic in ("general", "capabilities") and any(k in text for k in ("등록", "추가")):
+        return "register_product"
+    return topic if topic in HELP_TOPICS else "general"
 
 
 def _catalog_from_adapter(filters=None):
@@ -1116,37 +1238,38 @@ def _merge_llm_slots(text: str, products, out: dict, rule_slots: dict, think: li
     return merged
 
 
-def _extract(db, text: str):
-    """Returns intent, slots, source, think steps.
+def _extract(db, text: str, history: Optional[List[dict]] = None):
+    """Returns mode, intent, topic, slots, source, think steps.
 
-    LLM-first: 문구 분석·CRUD/intent 판단은 LLM이 담당.
-    규칙 인텐트(_rule_intent) 우선 경로는 비활성(주석). LLM 실패 시에만 폴백.
+    LLM-first: mode (act|help) + CRUD/intent. Rule fallback on LLM failure.
     """
+    history = _normalize_history(history)
     think = [f"입력: {text}"]
+    if history:
+        think.append(f"대화 기록 {len(history)}턴 주입")
     products, catalog_src, _meta = _catalog_source(db)
     think.append(
         f"{'어댑터' if catalog_src == 'adapter' else '로컬 DB'} 상품 {len(products)}개 로드"
     )
 
-    # --- 규칙 인텐트 우선 경로 (비활성) ---
-    # ruled = _rule_intent(text, products)
-    # slots = _rule_slots(text, products)
-    # think.append(f"규칙 분류: {ruled or '없음'} · 슬롯 {_slot_summary(slots)}")
-    # if ruled in ("list_products", "inventory"):
-    #     think.append("조회 인텐트 → LLM 생략, 즉시 읽기 분기")
-    #     return ruled, slots, "rule", think
-    # if ruled in WRITE_INTENTS or ruled == "check_stock":
-    #     args = _write_args(ruled, slots, "") if ruled in WRITE_INTENTS else {"name": slots.get("name", "")}
-    #     if not _needs_slots(ruled, args):
-    #         think.append(f"슬롯 충분 → LLM 생략, {ruled} 확정")
-    #         return ruled, slots, "rule", think
-
     rule_slots = _rule_slots(text, products)  # 숫자·rename 보완용 (intent 결정에는 미사용)
-    think.append(f"LLM 우선 분류 (CRUD 판단) · 규칙 슬롯 보조 {_slot_summary(rule_slots)}")
+    think.append(f"LLM 우선 분류 (mode+CRUD) · 규칙 슬롯 보조 {_slot_summary(rule_slots)}")
 
-    out = chat_json(SYSTEM, text, INTENT_SCHEMA)
+    user_msg = _extract_user_message(text, history)
+    out = chat_json(SYSTEM, user_msg, INTENT_SCHEMA)
     if out and out.get("intent") in ALL_INTENTS:
+        mode = out.get("mode") if out.get("mode") in ("act", "help") else "act"
         intent = out["intent"]
+        topic = out.get("topic") if out.get("topic") in HELP_TOPICS else "general"
+        # Mixed how-to + act in one utterance → help only
+        if mode == "act" and _rule_help_topic(text) and HELP_HINT_RE.search(text) and ACT_HINT_RE.search(text):
+            mode = "help"
+            topic = _rule_help_topic(text) or topic
+            think.append("혼합 문장 → mode=help만 (실행은 다음 턴)")
+        if mode == "help":
+            topic = _refine_help_topic(text, topic)
+            think.append(f"LLM mode=help · topic={topic}")
+            return "help", "help", topic, rule_slots, "llm", think
         crud = (
             "R" if intent in READ_INTENTS
             else "C" if intent == "register_product"
@@ -1155,7 +1278,7 @@ def _extract(db, text: str):
             else "?"
         )
         think.append(
-            f"LLM CRUD={crud} · intent={intent} · "
+            f"LLM mode=act · CRUD={crud} · intent={intent} · "
             f"name={out.get('name') or '-'} · price={out.get('price') or 0} · "
             f"min_price={out.get('min_price') or 0} · max_price={out.get('max_price') or 0} · "
             f"min_stock={out.get('min_stock') or 0} · max_stock={out.get('max_stock') or 0} · "
@@ -1168,15 +1291,102 @@ def _extract(db, text: str):
             think.append("R(조회) → 승인 없이 즉시 실행")
         elif intent in WRITE_INTENTS:
             think.append("C/U/D → 처리안 생성 후 사용자 승인 필요")
-        return intent, merged, "llm", think
+        return "act", intent, topic, merged, "llm", think
 
-    think.append("LLM 응답 없음/실패 → 규칙 인텐트 폴백")
+    think.append("LLM 응답 없음/실패 → 규칙 폴백")
+    help_topic = _rule_help_topic(text)
+    if help_topic:
+        think.append(f"규칙 폴백 help · topic={help_topic}")
+        return "help", "help", help_topic, rule_slots, "rule-fallback", think
     ruled = _rule_intent(text, products)
     if ruled:
         think.append(f"규칙 폴백 인텐트: {ruled} · 슬롯 {_slot_summary(rule_slots)}")
-        return ruled, rule_slots, "rule-fallback", think
+        return "act", ruled, "general", rule_slots, "rule-fallback", think
     think.append("unknown으로 분류")
-    return "unknown", rule_slots, "fallback", think
+    return "act", "unknown", "general", rule_slots, "fallback", think
+
+
+def _help_fallback_message(topic: str) -> str:
+    """Deterministic short answer from playbook when LLM text fails."""
+    if topic == "register_product":
+        return (
+            "새 상품을 추가·등록할 때 필요한 정보는 다음과 같습니다.\n"
+            "- 필수: 상품명(이름), 가격, 재고\n"
+            "- 선택: 카테고리(가족·전략·협력·모험·경영), 설명, 이미지(사진)\n"
+            "예: \"윙스팬 55000원 재고 10개로 등록해줘\". "
+            "필수값이 빠지면 되묻고, 충분하면 승인 카드가 뜹니다. "
+            "승인해야 샵에 반영됩니다."
+        )
+    body = help_playbook.section_for(topic)
+    lines = []
+    for line in body.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        lines.append(s)
+        if len(" ".join(lines)) > 280:
+            break
+    msg = " ".join(lines)[:400]
+    return msg or "Stamp Desk 운영 도우미입니다. 등록·수정·조회 방법을 물어보시면 안내합니다."
+
+
+def _compose_help_message(text: str, topic: str, history: List[dict], think: list) -> str:
+    topic = _refine_help_topic(text, topic)
+    playbook = help_playbook.section_for(topic)
+    think.append(f"플레이북 섹션: {topic} ({len(playbook)}자)")
+    user = (
+        _history_block(history)
+        + f"질문: {text}\n\n"
+        + "플레이북 근거:\n"
+        + playbook
+        + "\n\n위 근거의 필수·선택 정보를 빠짐없이 답하세요. "
+        "'없다/안내 불가'라고 거절하지 마세요. 실행 제안 금지."
+    )
+    reply = chat_text(HELP_SYSTEM, user)
+    if reply and reply.strip():
+        cleaned = reply.strip()
+        for ban in ("지금 등록할까요", "등록해 드릴까요", "진행할까요?", "승인할까요"):
+            if ban in cleaned:
+                think.append(f"실행 제안 문구 감지 → 플레이북 폴백 ({ban})")
+                return _help_fallback_message(topic)
+        if HELP_REFUSAL_RE.search(cleaned):
+            think.append("도움 거절 문구 감지 → 플레이북 폴백")
+            return _help_fallback_message(topic)
+        return cleaned
+    think.append("도움 LLM 실패 → 플레이북 요약 폴백")
+    return _help_fallback_message(topic)
+
+
+def _do_help(text: str, topic: str, source: str, think: list, history: Optional[List[dict]] = None,
+             pending=None):
+    history = _normalize_history(history)
+    message = _compose_help_message(text, topic, history, think)
+    result = {
+        "ok": True,
+        "mode": "help",
+        "intent": "help",
+        "topic": topic,
+        "message": message,
+        # Keep prior slot-fill pending when user asked a side how-to
+        "pending": pending if isinstance(pending, dict) else None,
+    }
+    return _with_meta(
+        result,
+        source,
+        think,
+        "agent-help",
+        "help",
+        f"help/{topic} — 설명만 (실행·제안 없음)",
+    )
+
+
+def iter_help_tokens(text: str, topic: str, history: Optional[List[dict]] = None,
+                     think: Optional[list] = None) -> Iterator[str]:
+    """Yield message chunks for SSE after composing full help text."""
+    think = think if think is not None else []
+    history = _normalize_history(history)
+    message = _compose_help_message(text, topic, history, think)
+    yield from iter_text_chunks(message, size=2)
 
 
 def _with_meta(result: dict, source: str, think: list, branch: str, intent: str, decision: str):
@@ -1247,13 +1457,8 @@ def _ask_payload(intent: str, text: str, args: dict, slots: dict, missing: list)
     }
 
 
-def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None):
-    """Route one agent utterance. Never enters customer classify/RAG pipeline.
-
-    pending: 이전 ask에서 받은 {intent, slots} — 슬롯 이어채우기에 사용.
-    """
-    intent, out, source, think = _extract(db, text)
-
+def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
+    """Act/ask/write/read routing after extract decided mode=act."""
     if pending and isinstance(pending, dict) and pending.get("intent"):
         p_intent = pending.get("intent")
         p_slots = pending.get("slots") or {}
@@ -1328,7 +1533,6 @@ def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None):
                 intent,
                 f"ask — {intent} 슬롯 부족 ({', '.join(missing)})",
             )
-        # register: 재고를 이제야 채웠으면 기본 보장
         if intent == "register_product" and "stock" not in args:
             args["stock"] = int(out.get("stock") or 10)
         result = _do_write(db, text, intent, args, source, think)
@@ -1349,3 +1553,60 @@ def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None):
         "unknown",
         "ask — 운영 인텐트 불명",
     )
+
+
+def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None,
+           history: Optional[list] = None):
+    """Route one agent utterance. Never enters customer classify/RAG pipeline.
+
+    pending: 이전 ask에서 받은 {intent, slots} — 슬롯 이어채우기에 사용.
+    history: 최근 대화 [{role, content}] — 지시어·후속 질문용.
+    """
+    mode, intent, topic, out, source, think = _extract(db, text, history=history)
+
+    if mode == "help":
+        return _do_help(text, topic, source, think, history=history, pending=pending)
+
+    return _dispatch_act(db, text, image_url, pending, intent, out, source, think)
+
+
+def stream_events(db, text: str, image_url: str = "", pending: Optional[dict] = None,
+                  history: Optional[list] = None) -> Iterator[dict]:
+    """Yield SSE-shaped dicts: meta | token | result | done.
+
+    help: meta → token* → done(full help payload)
+    act/ask/write/read: meta → result(full JSON) → done
+    """
+    mode, intent, topic, out, source, think = _extract(db, text, history=history)
+    yield {
+        "event": "meta",
+        "mode": mode,
+        "intent": intent if mode == "act" else "help",
+        "topic": topic,
+        "think": list(think),
+    }
+    if mode == "help":
+        message = _compose_help_message(text, topic, _normalize_history(history), think)
+        for chunk in iter_text_chunks(message, size=2):
+            yield {"event": "token", "text": chunk}
+        result = _with_meta(
+            {
+                "ok": True,
+                "mode": "help",
+                "intent": "help",
+                "topic": topic,
+                "message": message,
+                "pending": pending if isinstance(pending, dict) else None,
+            },
+            source,
+            think,
+            "agent-help",
+            "help",
+            f"help/{topic} — 설명만 (실행·제안 없음)",
+        )
+        yield {"event": "done", "result": result}
+        return
+
+    result = _dispatch_act(db, text, image_url, pending, intent, out, source, think)
+    yield {"event": "result", "result": result}
+    yield {"event": "done", "result": result}

@@ -338,6 +338,15 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
 .chat-bubble.left { align-self: flex-start; background: #efeae1; }
 .chat-bubble.right { align-self: flex-end; background: #191817; color: #f7f2e7; }
 .chat-bubble.pending { color: var(--muted); font-style: italic; }
+.stream-cursor {
+  display: inline-block;
+  margin-left: 1px;
+  animation: stream-blink 0.9s step-end infinite;
+  opacity: 0.7;
+}
+@keyframes stream-blink {
+  50% { opacity: 0; }
+}
 
 .agent-composer-wrap { flex-shrink: 0; }
 .agent-examples {
