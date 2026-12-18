@@ -415,7 +415,10 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   if (writeDraft) sideDraftRef.current = writeDraft
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const end = logEndRef.current
+    const scroller = end?.closest('.agent-log') as HTMLElement | null
+    if (!scroller) return
+    scroller.scrollTop = scroller.scrollHeight
   }, [log])
 
   useEffect(() => {

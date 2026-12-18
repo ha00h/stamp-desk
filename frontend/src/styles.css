@@ -88,7 +88,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   display: flex;
   flex-direction: column;
 }
+.content:has(.agent-shell) {
+  height: 100vh;
+  overflow: hidden;
+}
 .console-header {
+  flex-shrink: 0;
   padding: 24px 28px 6px;
   display: flex;
   justify-content: space-between;
@@ -307,7 +312,6 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   flex-direction: row;
   align-items: stretch;
   flex: 1;
-  height: calc(100vh - 110px);
   max-width: 820px;
   margin: 0 auto;
   padding: 0 20px 18px;
@@ -315,6 +319,8 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   gap: 0;
   width: 100%;
   box-sizing: border-box;
+  overflow: hidden;
+  /* 로그만 스크롤 — 추천 질문·채팅창은 하단 고정 */
   transition: max-width 0.55s ease, gap 0.55s ease;
 }
 .agent-shell.with-side {
@@ -333,6 +339,7 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   max-width: 820px;
   margin: 0 auto;
   width: 100%;
+  overflow: hidden;
   transition: max-width 0.55s ease;
 }
 .agent-shell.with-side .agent-main {
@@ -580,7 +587,12 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   background: rgba(255, 255, 255, 0.12);
 }
 
-.agent-composer-wrap { flex-shrink: 0; }
+.agent-composer-wrap {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+  background: var(--bg);
+}
 .agent-examples {
   display: flex;
   flex-wrap: wrap;
