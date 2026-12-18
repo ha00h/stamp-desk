@@ -235,6 +235,8 @@ class OperatorAgentTest(unittest.TestCase):
         with self._offline():
             r1 = operator_agent.handle(self.db, "상품을 추가하자 이름은 카르카손이야")
             self.assertEqual(r1["mode"], "ask")
+            self.assertTrue(r1.get("draft"))
+            self.assertTrue(r1["pending"].get("draft"))
             r2 = operator_agent.handle(
                 self.db, "가격은 42000원이야", pending=r1["pending"]
             )
@@ -244,17 +246,23 @@ class OperatorAgentTest(unittest.TestCase):
             self.assertEqual(r2["args"]["price"], 42000)
             self.assertEqual(r2["missing_slots"], ["stock"])
             self.assertIn("재고", r2["message"])
-            self.assertIn("예: 재고 10개", r2["message"])
-            self.assertNotIn("42000원 재고", r2["message"])
+            self.assertIn("오른쪽 카드", r2["message"])
+            self.assertEqual(r2["draft"]["slots"].get("price"), 42000)
             r3 = operator_agent.handle(
                 self.db, "재고 8개", pending=r2["pending"]
             )
-        self.assertTrue(r3["ok"])
-        self.assertEqual(r3["mode"], "write")
-        self.assertEqual(r3["args"]["name"], "카르카손")
-        self.assertEqual(r3["args"]["price"], 42000)
-        self.assertEqual(r3["args"]["stock"], 8)
-        self.assertIsNone(r3.get("pending"))
+            # Draft session stays on ask — plan comes from structured submit
+            self.assertEqual(r3["mode"], "ask")
+            self.assertEqual(r3["draft"]["slots"].get("stock"), 8)
+            r4 = operator_agent.create_write_plan(
+                self.db,
+                "register_product",
+                {"name": "카르카손", "price": 42000, "stock": 8, "category": "가족"},
+            )
+        self.assertTrue(r4["ok"])
+        self.assertEqual(r4["mode"], "write")
+        self.assertEqual(r4["args"]["name"], "카르카손")
+        self.assertEqual(r4["args"]["stock"], 8)
 
     def test_register_with_slots_is_write(self):
         with self._offline():
@@ -311,7 +319,7 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertTrue(r.get("pending", {}).get("suggest", {}).get("candidates"))
         self.assertNotEqual(r["trace"]["branch"], "agent-write")
 
-    def test_suggest_confirm_creates_approval_card(self):
+    def test_suggest_confirm_opens_draft_then_plan(self):
         with self._offline():
             r1 = operator_agent.handle(
                 self.db, "글룸헤이브의 가격을 52000원으로 변경할래"
@@ -320,14 +328,20 @@ class OperatorAgentTest(unittest.TestCase):
             r2 = operator_agent.handle(
                 self.db, "맞아", pending=r1["pending"]
             )
-        self.assertTrue(r2["ok"])
-        self.assertEqual(r2["mode"], "write")
-        self.assertTrue(r2.get("plan_id"))
-        self.assertEqual(r2["args"]["name"], "글룸헤이븐")
-        self.assertEqual(r2["args"]["price"], 52000)
-        self.assertIsNone(r2.get("pending"))
+            self.assertEqual(r2["mode"], "ask")
+            self.assertTrue(r2.get("draft"))
+            self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+            self.assertEqual(r2["args"]["price"], 52000)
+            r3 = operator_agent.create_write_plan(
+                self.db,
+                "update_product",
+                {"name": "글룸헤이븐", "product_name": "글룸헤이븐", "price": 52000},
+            )
+        self.assertTrue(r3["ok"])
+        self.assertEqual(r3["mode"], "write")
+        self.assertTrue(r3.get("plan_id"))
 
-    def test_suggest_pick_by_name_creates_card(self):
+    def test_suggest_pick_by_name_opens_draft(self):
         with self._offline():
             r1 = operator_agent.handle(
                 self.db, "글룸헤이브의 가격을 52000원으로 변경할래"
@@ -335,8 +349,9 @@ class OperatorAgentTest(unittest.TestCase):
             r2 = operator_agent.handle(
                 self.db, "글룸헤이븐", pending=r1["pending"]
             )
-        self.assertEqual(r2["mode"], "write")
+        self.assertEqual(r2["mode"], "ask")
         self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+        self.assertTrue(r2.get("draft"))
 
     def test_unknown_name_no_weak_candidates(self):
         with self._offline():
@@ -406,9 +421,33 @@ class OperatorAgentTest(unittest.TestCase):
             self.assertEqual(r1["mode"], "ask")
             self.assertIn("글룸헤이븐", r1.get("candidates") or [])
             r2 = operator_agent.handle(self.db, "맞아", pending=r1["pending"])
-        self.assertEqual(r2["mode"], "write")
-        self.assertEqual(r2["intent"], "delete_product")
-        self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+            self.assertEqual(r2["mode"], "ask")
+            self.assertEqual(r2["intent"], "delete_product")
+            self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+            self.assertTrue(r2.get("draft"))
+            r3 = operator_agent.create_write_plan(
+                self.db,
+                "delete_product",
+                {"name": "글룸헤이븐", "product_name": "글룸헤이븐"},
+            )
+        self.assertEqual(r3["mode"], "write")
+        self.assertEqual(r3["intent"], "delete_product")
+
+    def test_draft_chat_patch_keeps_register_intent(self):
+        """Misclassified adjust_stock utterance still patches open register draft."""
+        with self._offline():
+            r1 = operator_agent.handle(
+                self.db, "테스트라는 보드게임을 등록해줘 10000원이야"
+            )
+            self.assertEqual(r1["mode"], "ask")
+            self.assertEqual(r1["intent"], "register_product")
+            r2 = operator_agent.handle(
+                self.db, "재고는 10개야", pending=r1["pending"]
+            )
+        self.assertEqual(r2["mode"], "ask")
+        self.assertEqual(r2["intent"], "register_product")
+        self.assertEqual(r2["draft"]["slots"].get("stock"), 10)
+        self.assertEqual(r2["draft"]["slots"].get("price"), 10000)
 
     def test_check_stock_read(self):
         with self._offline():

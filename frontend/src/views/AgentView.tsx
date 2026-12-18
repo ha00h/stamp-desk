@@ -8,41 +8,110 @@ import {
   type MutableRefObject,
   type ReactNode,
 } from 'react'
-import { api, apiSse, operatorRequest, parseJsonList } from '../api'
+import { api, apiSse, parseJsonList, submitWriteDraft } from '../api'
 import { ChatMarkdown } from '../components/ChatMarkdown'
 import { formatWon } from '../lib/labels'
 import type {
   ChatHistoryTurn,
+  DraftField,
   InboxCard,
   OperatorChatResult,
   OperatorDiff,
+  OperatorDraft,
   OperatorPending,
   OperatorProductRow,
 } from '../types'
 
-type RegisterDraft = {
-  name: string
-  price: string
-  stock: string
-  category: string
+type WriteDraftState = {
+  intent: string
+  values: Record<string, string>
+  fields: DraftField[]
+  title: string
 }
 
-function draftFromRegisterAsk(r: OperatorChatResult): RegisterDraft {
-  const slots = (r.pending?.slots || {}) as Record<string, unknown>
-  const args = (r.args || {}) as Record<string, unknown>
-  const missing = new Set(r.missing_slots || [])
-  const pick = (key: string) => {
-    if (missing.has(key)) return ''
-    const v = args[key] ?? slots[key]
-    if (v === undefined || v === null || v === '') return ''
-    return String(v)
+const DRAFT_TITLES: Record<string, string> = {
+  register_product: '상품 등록',
+  update_product: '상품 수정',
+  adjust_stock: '재고 조정',
+  hide_product: '상품 비공개',
+  delete_product: '상품 삭제',
+}
+
+function slotToString(v: unknown): string {
+  if (v === undefined || v === null || v === '') return ''
+  return String(v)
+}
+
+/** Chat → card: non-empty server slots overwrite; empty keys keep local values. */
+function mergeDraftFromServer(
+  prev: WriteDraftState | null,
+  draft: OperatorDraft,
+): WriteDraftState {
+  const fields = draft.fields?.length ? draft.fields : prev?.fields || []
+  const values: Record<string, string> = { ...(prev?.values || {}) }
+  for (const f of fields) {
+    if (!(f.key in values)) values[f.key] = ''
+  }
+  const slots = draft.slots || {}
+  for (const [k, v] of Object.entries(slots)) {
+    const s = slotToString(v)
+    if (s !== '') values[k] = s
+  }
+  if (draft.intent === 'register_product' && !values.category) {
+    values.category = values.category || '가족'
   }
   return {
-    name: pick('name') || (missing.has('name') ? '' : pick('product_name')),
-    price: pick('price'),
-    stock: pick('stock'),
-    category: pick('category') || '가족',
+    intent: draft.intent,
+    values,
+    fields,
+    title: DRAFT_TITLES[draft.intent] || '쓰기 초안',
   }
+}
+
+function draftArgsFromValues(intent: string, values: Record<string, string>): Record<string, unknown> {
+  const args: Record<string, unknown> = {}
+  const name = (values.name || values.product_name || '').trim()
+  if (name) {
+    args.name = name
+    args.product_name = (values.product_name || name).trim()
+  }
+  if (intent === 'register_product') {
+    if (values.price !== '') args.price = Number(values.price)
+    if (values.stock !== '') args.stock = Number(values.stock)
+    args.category = (values.category || '가족').trim()
+  } else if (intent === 'update_product') {
+    if (values.product_name?.trim()) args.product_name = values.product_name.trim()
+    else if (name) args.product_name = name
+    if (values.price !== '') args.price = Number(values.price)
+    if (values.new_name?.trim()) {
+      args.new_name = values.new_name.trim()
+      args.name = values.new_name.trim()
+    } else if (args.product_name) {
+      args.name = args.product_name
+    }
+    if (values.description?.trim()) args.description = values.description.trim()
+  } else if (intent === 'adjust_stock') {
+    if (values.delta !== '') args.delta = Number(values.delta)
+  }
+  return args
+}
+
+function draftReady(d: WriteDraftState): boolean {
+  const reqOk = d.fields.filter((f) => f.required).every((f) => {
+    const v = (d.values[f.key] || '').trim()
+    if (!v) return false
+    if (f.type === 'number') return Number.isFinite(Number(v))
+    return true
+  })
+  if (!reqOk) return false
+  if (d.intent === 'update_product') {
+    return !!(
+      d.values.price?.trim() ||
+      d.values.new_name?.trim() ||
+      d.values.description?.trim()
+    )
+  }
+  return true
 }
 
 type Bubble = {
@@ -323,12 +392,16 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const [text, setText] = useState('')
   const [imageUrl, setImageUrl] = useState('')
   const [busy, setBusy] = useState(false)
-  const [registerDraft, setRegisterDraft] = useState<RegisterDraft | null>(null)
+  const [writeDraft, setWriteDraft] = useState<WriteDraftState | null>(null)
+  const [sideMounted, setSideMounted] = useState(false)
+  const [sideOpen, setSideOpen] = useState(false)
   const queueRef = useRef<InboxCard[]>([])
   const idRef = useRef(0)
   const fileRef = useRef<HTMLInputElement>(null)
   const logEndRef = useRef<HTMLDivElement>(null)
   const taRef = useRef<HTMLTextAreaElement>(null)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const composerBoxRef = useRef<HTMLDivElement>(null)
   const composingRef = useRef(false)
   const clearAfterComposeRef = useRef(false)
   const pendingRef = useRef<OperatorPending | null>(null)
@@ -338,10 +411,42 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   const onRefreshRef = useRef(onRefresh)
   onRefreshRef.current = onRefresh
   const addMsgRef = useRef<(msg: string) => void>(() => {})
+  const sideDraftRef = useRef<WriteDraftState | null>(null)
+  if (writeDraft) sideDraftRef.current = writeDraft
 
   useEffect(() => {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [log])
+
+  useEffect(() => {
+    const box = composerBoxRef.current
+    const shell = shellRef.current
+    if (!box || !shell) return
+    const sync = () => {
+      shell.style.setProperty('--agent-composer-h', `${Math.ceil(box.getBoundingClientRect().height)}px`)
+    }
+    sync()
+    const ro = new ResizeObserver(sync)
+    ro.observe(box)
+    return () => ro.disconnect()
+  }, [])
+
+  const draftPresent = !!writeDraft
+  useEffect(() => {
+    if (draftPresent) {
+      setSideMounted(true)
+      const id = window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => setSideOpen(true))
+      })
+      return () => window.cancelAnimationFrame(id)
+    }
+    setSideOpen(false)
+    const t = window.setTimeout(() => {
+      setSideMounted(false)
+      sideDraftRef.current = null
+    }, 560)
+    return () => window.clearTimeout(t)
+  }, [draftPresent])
 
   function pushHistory(role: 'user' | 'assistant', content: string) {
     const text = content.trim()
@@ -608,79 +713,61 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     }
   }
 
-  function cancelRegisterDraft() {
-    setRegisterDraft(null)
-    if (pendingRef.current?.intent === 'register_product') {
-      pendingRef.current = null
-    }
+  function cancelWriteDraft() {
+    setWriteDraft(null)
+    pendingRef.current = null
   }
 
-  function showRegisterApproval(opts: {
-    planId: string
-    name: string
-    price: number
-    stock: number
-    category: string
-    imageUrl?: string
-    think?: string[]
-    trace?: OperatorChatResult['trace']
-    replaceId?: string
-  }) {
-    const { planId, name, price, stock, category, imageUrl: img, think, trace } = opts
-    const diff: OperatorDiff = {
-      product: name,
-      action: '신규 등록',
-      changes: [
-        { field: 'name', label: '상품명', before: null, after: name },
-        { field: 'price', label: '가격', before: null, after: price },
-        { field: 'stock', label: '재고', before: null, after: stock },
-        { field: 'category', label: '카테고리', before: null, after: category },
-      ],
-    }
-    pushHistory('assistant', `승인 대기: register_product ${name}`)
-    const card = renderApprovalCard({
-      planId,
-      diff,
-      imageUrl: img,
-      think,
-      trace,
-    })
-    if (opts.replaceId) replace(opts.replaceId, card)
-    else add(card)
-  }
-
-  async function submitRegisterDraft() {
-    if (!registerDraft || busy) return
-    const name = registerDraft.name.trim()
-    const price = Number(registerDraft.price)
-    const stock = Number(registerDraft.stock)
-    const category = registerDraft.category.trim() || '가족'
-    if (!name || !Number.isFinite(price) || price < 0 || !Number.isFinite(stock) || stock < 0) {
-      add('상품명·가격·재고를 모두 입력해 주세요.')
+  function syncWriteDraft(r: OperatorChatResult) {
+    if (r.draft && r.draft.intent) {
+      setWriteDraft((prev) => mergeDraftFromServer(prev, r.draft as OperatorDraft))
       return
     }
+    if (r.mode === 'ask' && r.intent && r.pending?.draft) {
+      setWriteDraft((prev) =>
+        mergeDraftFromServer(prev, {
+          intent: r.intent as string,
+          slots: (r.pending?.slots || {}) as Record<string, unknown>,
+          missing: r.missing_slots || [],
+          fields: prev?.fields || [],
+        }),
+      )
+    }
+  }
+
+  async function submitWriteDraftCard() {
+    if (!writeDraft || busy) return
+    if (!draftReady(writeDraft)) {
+      add('필수 항목을 모두 입력해 주세요.')
+      return
+    }
+    const args = draftArgsFromValues(writeDraft.intent, writeDraft.values)
     setBusy(true)
     try {
-      const res = await operatorRequest({
-        name,
-        price: Math.round(price),
-        stock: Math.round(stock),
-        category,
+      const res = await submitWriteDraft({
+        intent: writeDraft.intent,
+        args,
+        text: `${DRAFT_TITLES[writeDraft.intent] || writeDraft.intent} 초안 제출`,
       })
       pendingRef.current = null
-      setRegisterDraft(null)
+      setWriteDraft(null)
       setImageUrl('')
-      showRegisterApproval({
-        planId: res.plan.id,
-        name,
-        price: Math.round(price),
-        stock: Math.round(stock),
-        category,
-        imageUrl: imageUrl || undefined,
-      })
+      const result = res.result
+      const planId = res.plan.id
+      const diff = (result?.diff as OperatorDiff | undefined) || undefined
+      pushHistory('assistant', `승인 대기: ${writeDraft.intent}`)
+      add(
+        renderApprovalCard({
+          planId,
+          diff,
+          imageUrl: imageUrl || undefined,
+          think: result?.think,
+          trace: result?.trace,
+        }),
+      )
       onRefresh()
     } catch (err) {
-      add(err instanceof Error ? err.message : '등록 초안 생성에 실패했습니다.')
+      add(err instanceof Error ? err.message : '초안 생성에 실패했습니다.')
     } finally {
       setBusy(false)
       focusComposer()
@@ -703,6 +790,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     if (r.mode === 'read' && r.ok) {
       pendingRef.current = null
+      setWriteDraft(null)
       const msg = r.message || ''
       const table =
         r.products?.length ? (
@@ -730,9 +818,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     if (r.mode === 'ask' || !r.ok) {
       pendingRef.current = r.pending ?? null
-      if (r.intent === 'register_product') {
-        setRegisterDraft(draftFromRegisterAsk(r))
-      }
+      syncWriteDraft(r)
       const msg = r.message || '요청을 이해하지 못했습니다. 다시 말씀해 주세요.'
       pushHistory('assistant', msg)
       await typewriterInto(
@@ -746,7 +832,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
 
     if (r.mode === 'write' && r.args && r.plan_id) {
       pendingRef.current = null
-      setRegisterDraft(null)
+      setWriteDraft(null)
       setImageUrl('')
       const a = r.args
       const preface = r.message || 'C/U/D 변경안입니다. 승인해야 샵 DB에 반영됩니다.'
@@ -957,16 +1043,14 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   }
 
   const empty = log.length === 0
-  const draftReady =
-    !!registerDraft &&
-    !!registerDraft.name.trim() &&
-    registerDraft.price !== '' &&
-    Number.isFinite(Number(registerDraft.price)) &&
-    registerDraft.stock !== '' &&
-    Number.isFinite(Number(registerDraft.stock))
+  const panelDraft = writeDraft || (sideMounted ? sideDraftRef.current : null)
+  const canSubmitDraft = !!writeDraft && draftReady(writeDraft)
 
   return (
-    <div className={`agent-shell${registerDraft ? ' with-side' : ''}`}>
+    <div
+      ref={shellRef}
+      className={`agent-shell${sideMounted || sideOpen ? ' with-side' : ''}`}
+    >
       <div className="agent-main">
         <div className="agent-log">
           <div className="agent-log-inner">
@@ -1015,7 +1099,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             </div>
           ) : null}
 
-          <div className="agent-composer">
+          <div className="agent-composer" ref={composerBoxRef}>
             <textarea
               ref={taRef}
               rows={1}
@@ -1064,79 +1148,53 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         </div>
       </div>
 
-      {registerDraft ? (
-        <div className="agent-side">
+      {sideMounted && panelDraft ? (
+        <div className={`agent-side${sideOpen ? ' open' : ''}`} aria-hidden={!sideOpen}>
           <div className="agent-register-card">
-            <h3>상품 등록</h3>
-            <p className="hint">비어 있는 칸을 채운 뒤 생성하면 승인 카드가 열립니다.</p>
-            <div className="agent-register-field">
-              <label htmlFor="reg-name">상품명</label>
-              <input
-                id="reg-name"
-                className={registerDraft.name ? '' : 'empty'}
-                value={registerDraft.name}
-                disabled={busy}
-                onChange={(e) =>
-                  setRegisterDraft({ ...registerDraft, name: e.target.value })
-                }
-                placeholder="예: 윙스팬"
-              />
-            </div>
-            <div className="agent-register-field">
-              <label htmlFor="reg-price">가격 (원)</label>
-              <input
-                id="reg-price"
-                inputMode="numeric"
-                className={registerDraft.price ? '' : 'empty'}
-                value={registerDraft.price}
-                disabled={busy}
-                onChange={(e) =>
-                  setRegisterDraft({
-                    ...registerDraft,
-                    price: e.target.value.replace(/[^\d]/g, ''),
-                  })
-                }
-                placeholder="예: 55000"
-              />
-            </div>
-            <div className="agent-register-field">
-              <label htmlFor="reg-stock">재고</label>
-              <input
-                id="reg-stock"
-                inputMode="numeric"
-                className={registerDraft.stock ? '' : 'empty'}
-                value={registerDraft.stock}
-                disabled={busy}
-                onChange={(e) =>
-                  setRegisterDraft({
-                    ...registerDraft,
-                    stock: e.target.value.replace(/[^\d]/g, ''),
-                  })
-                }
-                placeholder="예: 10"
-              />
-            </div>
-            <div className="agent-register-field">
-              <label htmlFor="reg-category">카테고리</label>
-              <input
-                id="reg-category"
-                value={registerDraft.category}
-                disabled={busy}
-                onChange={(e) =>
-                  setRegisterDraft({ ...registerDraft, category: e.target.value })
-                }
-                placeholder="예: 가족"
-              />
-            </div>
+            <h3>{panelDraft.title}</h3>
+            <p className="hint">
+              채팅으로 말한 값이 카드에 반영됩니다. 빈칸을 채운 뒤 생성하면 승인 카드가 열립니다.
+            </p>
+            {panelDraft.fields.map((f) => {
+              const val = panelDraft.values[f.key] ?? ''
+              const isNum = f.type === 'number'
+              return (
+                <div className="agent-register-field" key={f.key}>
+                  <label htmlFor={`draft-${f.key}`}>
+                    {f.label}
+                    {f.required ? '' : ' (선택)'}
+                  </label>
+                  <input
+                    id={`draft-${f.key}`}
+                    className={val ? '' : 'empty'}
+                    inputMode={isNum ? 'numeric' : undefined}
+                    value={val}
+                    disabled={busy || !writeDraft}
+                    placeholder={f.placeholder || ''}
+                    onChange={(e) => {
+                      if (!writeDraft) return
+                      const raw = e.target.value
+                      const next = isNum
+                        ? raw.replace(/[^\d+-]/g, '')
+                        : raw
+                      setWriteDraft({
+                        ...writeDraft,
+                        values: { ...writeDraft.values, [f.key]: next },
+                      })
+                    }}
+                  />
+                </div>
+              )
+            })}
             <div className="agent-register-actions">
-              <button type="button" disabled={busy} onClick={cancelRegisterDraft}>
+              <button type="button" disabled={busy || !writeDraft} onClick={cancelWriteDraft}>
                 취소
               </button>
               <button
                 type="button"
                 className="create"
-                disabled={busy || !draftReady}
-                onClick={() => void submitRegisterDraft()}
+                disabled={busy || !canSubmitDraft}
+                onClick={() => void submitWriteDraftCard()}
               >
                 생성
               </button>

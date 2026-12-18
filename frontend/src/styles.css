@@ -315,13 +315,14 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   gap: 0;
   width: 100%;
   box-sizing: border-box;
+  transition: max-width 0.55s ease, gap 0.55s ease;
 }
 .agent-shell.with-side {
   max-width: none;
   width: 100%;
   margin: 0;
   padding: 0 20px 18px;
-  gap: 20px;
+  gap: 0;
 }
 .agent-main {
   flex: 1 1 0;
@@ -332,23 +333,49 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   max-width: 820px;
   margin: 0 auto;
   width: 100%;
+  transition: max-width 0.55s ease;
 }
 .agent-shell.with-side .agent-main {
   max-width: none;
   margin: 0;
+  padding-right: 20px;
 }
 .agent-side {
-  width: 340px;
-  flex: 0 0 340px;
+  flex: 0 0 0;
+  width: 0;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  justify-content: flex-end;
   padding-top: 4px;
+  /* 카드 하단 = 채팅 입력창(.agent-composer) 상단 */
+  padding-bottom: var(--agent-composer-h, 0px);
+  overflow: hidden;
+  opacity: 0;
+  transform: translateX(16px);
+  pointer-events: none;
+  border-left: 1px solid transparent;
+  transition:
+    flex-basis 0.55s ease,
+    width 0.55s ease,
+    opacity 0.45s ease,
+    transform 0.55s ease,
+    border-color 0.45s ease,
+    padding-left 0.55s ease;
+}
+.agent-side.open {
+  flex: 0 0 340px;
+  width: 340px;
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
   overflow-y: auto;
+  border-left-color: var(--line);
+  padding-left: 20px;
 }
 @media (max-width: 1100px) {
-  .agent-side {
+  .agent-side.open {
     width: 300px;
     flex-basis: 300px;
   }
@@ -363,12 +390,33 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   .agent-main {
     flex: 1 1 auto;
     min-height: 0;
+    padding-right: 0;
   }
   .agent-side {
+    order: 0;
+    transform: translateY(10px);
+    max-height: 0;
+    justify-content: flex-start;
+    padding-bottom: 0;
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid transparent;
+    transition:
+      max-height 0.55s ease,
+      opacity 0.45s ease,
+      transform 0.55s ease,
+      width 0.55s ease,
+      flex-basis 0.55s ease,
+      border-color 0.45s ease;
+  }
+  .agent-side.open {
     width: 100%;
     flex: 0 0 auto;
-    order: -1;
     max-height: 42vh;
+    transform: translateY(0);
+    border-top-color: var(--line);
+    padding-top: 14px;
+    margin-top: 10px;
   }
 }
 .agent-register-card {
@@ -380,6 +428,13 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   flex-direction: column;
   gap: 12px;
   box-shadow: 0 1px 0 rgba(25, 24, 23, 0.04);
+  transform: translateY(6px);
+  opacity: 0.85;
+  transition: transform 0.55s ease, opacity 0.45s ease;
+}
+.agent-side.open .agent-register-card {
+  transform: translateY(0);
+  opacity: 1;
 }
 .agent-register-card h3 {
   margin: 0;

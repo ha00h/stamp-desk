@@ -74,7 +74,24 @@ export type OperatorDiff = {
 export type OperatorPending = {
   intent: string
   slots: Record<string, unknown>
+  draft?: boolean
   suggest?: { query?: string; candidates?: string[] }
+}
+
+export type DraftField = {
+  key: string
+  label: string
+  type: 'text' | 'number' | string
+  required?: boolean
+  placeholder?: string
+  hint?: string
+}
+
+export type OperatorDraft = {
+  intent: string
+  slots: Record<string, unknown>
+  missing: string[]
+  fields: DraftField[]
 }
 
 export type OperatorRequestBody = {
@@ -87,7 +104,7 @@ export type OperatorRequestBody = {
 }
 
 export type OperatorRequestResult = {
-  inquiry_id: string
+  inquiry_id: string | null
   plan: {
     id: string
     reply_draft: string
@@ -95,7 +112,14 @@ export type OperatorRequestResult = {
     risk_reasons: string
     actions: string
   }
-  preview: OperatorRequestBody
+  preview: Record<string, unknown>
+  result?: OperatorChatResult
+}
+
+export type WriteDraftBody = {
+  intent: string
+  args: Record<string, unknown>
+  text?: string
 }
 
 export type OperatorChatResult = {
@@ -114,6 +138,7 @@ export type OperatorChatResult = {
     category?: string
     description?: string
     image_url?: string
+    new_name?: string
   }
   plan_id?: string
   risk_level?: RiskLevel
@@ -123,6 +148,7 @@ export type OperatorChatResult = {
   out_of_stock?: OperatorProductRow[]
   diff?: OperatorDiff
   missing_slots?: string[]
+  draft?: OperatorDraft | null
   pending?: OperatorPending | null
   think?: string[]
   trace?: {

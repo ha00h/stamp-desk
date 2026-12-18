@@ -484,6 +484,123 @@ def _missing_slot_keys(intent: str, args: dict) -> list:
     return missing
 
 
+def _draft_fields(intent: str) -> list:
+    """UI field schema for the right-hand write draft card."""
+    if intent == "register_product":
+        return [
+            {"key": "name", "label": "상품명", "type": "text", "required": True,
+             "placeholder": "예: 윙스팬"},
+            {"key": "price", "label": "가격 (원)", "type": "number", "required": True,
+             "placeholder": "예: 55000"},
+            {"key": "stock", "label": "재고", "type": "number", "required": True,
+             "placeholder": "예: 10"},
+            {"key": "category", "label": "카테고리", "type": "text", "required": False,
+             "placeholder": "예: 가족"},
+        ]
+    if intent == "update_product":
+        return [
+            {"key": "product_name", "label": "대상 상품명", "type": "text", "required": True,
+             "placeholder": "예: 윙스팬"},
+            {"key": "price", "label": "새 가격 (원)", "type": "number", "required": False,
+             "placeholder": "바꿀 가격"},
+            {"key": "new_name", "label": "새 상품명", "type": "text", "required": False,
+             "placeholder": "이름 변경 시"},
+            {"key": "description", "label": "설명", "type": "text", "required": False,
+             "placeholder": "설명 변경 시"},
+        ]
+    if intent == "adjust_stock":
+        return [
+            {"key": "name", "label": "상품명", "type": "text", "required": True,
+             "placeholder": "예: 캐스캐디아"},
+            {"key": "delta", "label": "재고 증감", "type": "number", "required": True,
+             "placeholder": "예: +5 또는 -3"},
+        ]
+    if intent == "hide_product":
+        return [
+            {"key": "name", "label": "상품명", "type": "text", "required": True,
+             "placeholder": "비공개할 상품"},
+        ]
+    if intent == "delete_product":
+        return [
+            {"key": "name", "label": "상품명", "type": "text", "required": True,
+             "placeholder": "삭제할 상품"},
+        ]
+    return []
+
+
+def _draft_slot_values(intent: str, args: dict, slots: Optional[dict] = None) -> dict:
+    """Flatten known values for the draft card (only non-empty)."""
+    src = {}
+    src.update(slots or {})
+    src.update(args or {})
+    out = {}
+    for f in _draft_fields(intent):
+        key = f["key"]
+        if key == "product_name":
+            v = src.get("product_name") or src.get("name")
+        elif key == "new_name":
+            v = src.get("new_name")
+            if not v and src.get("name") and src.get("product_name") and src["name"] != src["product_name"]:
+                v = src.get("name")
+        elif key == "name":
+            v = src.get("name") or src.get("product_name")
+        else:
+            v = src.get(key)
+        if v in ("", None):
+            continue
+        if key in ("price", "stock", "delta") and v == 0 and key != "stock":
+            # 0 delta/price usually means unset; stock 0 can be intentional once set
+            if key != "stock":
+                continue
+        out[key] = v
+    return out
+
+
+def _build_draft(intent: str, args: dict, slots: Optional[dict] = None,
+                 missing: Optional[list] = None) -> dict:
+    miss = missing if missing is not None else _missing_slot_keys(intent, args)
+    return {
+        "intent": intent,
+        "slots": _draft_slot_values(intent, args, slots),
+        "missing": miss,
+        "fields": _draft_fields(intent),
+    }
+
+
+def _draft_ask_message(intent: str, args: dict, missing: list) -> str:
+    """Short ask pointing at the right-hand draft card."""
+    labels = {
+        "register_product": "상품 등록",
+        "update_product": "상품 수정",
+        "adjust_stock": "재고 조정",
+        "hide_product": "상품 비공개",
+        "delete_product": "상품 삭제",
+    }
+    title = labels.get(intent, "요청")
+    known = []
+    slots = _draft_slot_values(intent, args)
+    if slots.get("name") or slots.get("product_name"):
+        known.append(f"상품 '{slots.get('name') or slots.get('product_name')}'")
+    if slots.get("price"):
+        known.append(f"가격 {int(slots['price']):,}원")
+    if "stock" in slots and slots.get("stock") is not None:
+        known.append(f"재고 {slots['stock']}개")
+    if slots.get("delta"):
+        known.append(f"증감 {slots['delta']}")
+    head = f"{', '.join(known)}까지 반영했어요. " if known else ""
+    if missing:
+        miss_labels = [_SLOT_LABELS.get(m, m) for m in missing]
+        return (
+            f"{head}{title} 초안을 오른쪽 카드에 열었습니다. "
+            f"아직 필요한 항목: {', '.join(miss_labels)}. "
+            "카드에서 확인·보완한 뒤 생성해 주세요."
+        )
+    return (
+        f"{head}{title} 초안을 오른쪽 카드에 열었습니다. "
+        "내용을 확인한 뒤 생성해 주세요."
+    )
+
+
 def _example_for_missing(intent: str, missing: list) -> str:
     """예시는 아직 비어 있는 슬롯만 — 이미 확인된 값은 넣지 않음."""
     miss = set(missing or [])
@@ -1152,8 +1269,8 @@ def _rule_slots(text: str, products) -> dict:
         if price:
             out["price"] = int(price.group(1).replace(",", ""))
 
-    # stock absolute (등록/수정): 재고 10개 — 목록 재고 필터가 있으면 절대재고로 쓰지 않음
-    stock = re.search(r"재고\s*(\d+)\s*개?", text)
+    # stock absolute (등록/수정): 재고 10개 / 재고는 10개야 — 목록 필터 있으면 절대재고로 쓰지 않음
+    stock = re.search(r"재고(?:는|가|을|를)?\s*(\d+)\s*개?", text)
     # delta: 재고 +5 / 5개 더 / 2개 늘려 / 3개 줄여·빼
     # (더|늘|올 단독 검색은 '스플렌더' 같은 상품명에 오탐하므로 숫자+조사 패턴만 씀)
     delta_m = re.search(r"재고\s*([+-]\d+)", text)
@@ -1260,6 +1377,18 @@ def _should_continue_pending(pending_intent: str, new_intent: str, out: dict,
     """슬롯만 채우는 후속 발화는 이전 write 인텐트를 유지."""
     if new_intent in ("list_products", "inventory"):
         return False
+    # Open write-draft: keep intent unless user clearly starts a different write with a name
+    if isinstance(pending, dict) and pending.get("draft") and pending_intent in WRITE_INTENTS:
+        if new_intent in (pending_intent, "unknown"):
+            return True
+        if new_intent in WRITE_INTENTS and new_intent != pending_intent:
+            # Slot-like fills misclassified as another write → stay on draft
+            if not (out.get("name") or "").strip() or out.get("price") or out.get("stock") or out.get("delta"):
+                return True
+            return False
+        if new_intent == "check_stock":
+            return False
+        return True
     # Name-suggest confirm turns are often unknown / short yes
     if isinstance(pending, dict) and pending.get("suggest"):
         if new_intent in (pending_intent, "unknown", "update_product", "check_stock"):
@@ -1617,9 +1746,11 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
             if sample:
                 msg += f" 등록된 예: {sample}"
         slots = {k: v for k, v in (args or {}).items() if v not in ("", None)}
+        draft = _build_draft(intent, args, slots)
         pending = {
             "intent": intent,
             "slots": slots,
+            "draft": True,
             "suggest": {"query": lookup, "candidates": candidates},
         }
         return _with_meta(
@@ -1631,6 +1762,7 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
                 "args": args,
                 "diff": diff,
                 "candidates": candidates,
+                "draft": draft,
                 "pending": pending,
             },
             source,
@@ -1676,19 +1808,57 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
 
 
 def _ask_payload(intent: str, text: str, args: dict, slots: dict, missing: list):
+    draft = None
+    pending = {"intent": intent, "slots": slots}
+    if intent in WRITE_INTENTS:
+        draft = _build_draft(intent, args, slots, missing)
+        pending["draft"] = True
+        message = _draft_ask_message(intent, args, missing)
+    else:
+        message = _clarify(intent, text, args)
     return {
         "ok": False,
         "mode": "ask",
         "intent": intent,
-        "message": _clarify(intent, text, args),
+        "message": message,
         "args": args,
         "missing_slots": missing,
-        "pending": {"intent": intent, "slots": slots},
+        "draft": draft,
+        "pending": pending,
     }
+
+
+def create_write_plan(db, intent: str, args: dict, text: str = ""):
+    """Mint an approval plan from structured draft args (no chat extract)."""
+    if intent not in WRITE_INTENTS:
+        raise ValueError(f"unsupported intent: {intent}")
+    args = dict(args or {})
+    name = (args.get("name") or args.get("product_name") or "").strip()
+    if not name:
+        raise ValueError("name required")
+    args.setdefault("name", name)
+    if intent != "register_product":
+        args.setdefault("product_name", args.get("product_name") or name)
+    if intent == "register_product":
+        args.setdefault("price", int(args.get("price") or 0))
+        args.setdefault("stock", int(args.get("stock") or 0))
+        args.setdefault("category", args.get("category") or "가족")
+        args.setdefault("description", args.get("description") or "")
+        args.setdefault("image_url", args.get("image_url") or "")
+    if intent == "update_product" and args.get("new_name"):
+        args["product_name"] = args.get("product_name") or name
+        args["name"] = args["new_name"]
+    missing = _missing_slot_keys(intent, args)
+    if missing:
+        raise ValueError(f"missing slots: {', '.join(missing)}")
+    label = text or f"{name} {intent}"
+    think = [f"구조화 초안 제출: {intent}", f"쓰기 인자: {_slot_summary(args)}"]
+    return _do_write(db, label, intent, args, "write-draft", think)
 
 
 def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
     """Act/ask/write/read routing after extract decided mode=act."""
+    active_draft = False
     # Resolve similar-name confirmation before normal pending merge
     if pending and isinstance(pending, dict) and pending.get("suggest"):
         p_intent = pending.get("intent")
@@ -1699,14 +1869,17 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
             pending_keep = {
                 "intent": p_intent,
                 "slots": p_slots,
+                "draft": True,
                 "suggest": {"query": (pending.get("suggest") or {}).get("query") or "", "candidates": []},
             }
+            draft = _build_draft(p_intent, _write_args(p_intent, p_slots, image_url), p_slots)
             return _with_meta(
                 {
                     "ok": False,
                     "mode": "ask",
                     "intent": p_intent,
                     "message": "알겠습니다. 정확한 상품명을 다시 알려 주세요.",
+                    "draft": draft,
                     "pending": pending_keep,
                 },
                 source,
@@ -1716,15 +1889,22 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 "ask — 이름 후보 거부",
             )
         if choice:
-            think.append(f"이름 후보 확정: {choice}")
+            think.append(f"이름 후보 확정: {choice} → 초안 카드 유지")
             p_slots["name"] = choice
             p_slots["product_name"] = choice
             args = _write_args(p_intent, p_slots, image_url)
-            # Ensure lookup uses confirmed catalog name
             args["name"] = choice
             if p_intent != "register_product":
                 args["product_name"] = choice
-            return _do_write(db, text, p_intent, args, f"suggest+{source}", think)
+            missing = _missing_slot_keys(p_intent, args)
+            return _with_meta(
+                _ask_payload(p_intent, text, args, {**p_slots, **args}, missing),
+                f"suggest+{source}",
+                think,
+                "agent-ask",
+                p_intent or "unknown",
+                f"ask — 이름 확정 · 초안 ({', '.join(missing) or '확인'})",
+            )
         # Unclear reply with open candidates → re-prompt, keep pending
         cands = (pending.get("suggest") or {}).get("candidates") or []
         if cands and (
@@ -1733,6 +1913,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
             or len((text or "").strip()) <= 4
         ):
             think.append("이름 후보 확인 모호 → 재질문")
+            draft = _build_draft(p_intent, _write_args(p_intent, p_slots, image_url), p_slots)
             return _with_meta(
                 {
                     "ok": False,
@@ -1743,6 +1924,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                         cands,
                     ),
                     "candidates": cands,
+                    "draft": draft,
                     "pending": pending,
                 },
                 source,
@@ -1763,6 +1945,8 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 intent = p_intent
                 out = _merge_slots(p_slots, out)
                 source = f"pending+{source}"
+                if pending.get("draft") and p_intent in WRITE_INTENTS:
+                    active_draft = True
             elif intent in ("list_products", "inventory"):
                 think.append("조회 요청 → 이전 pending 폐기")
             elif intent in WRITE_INTENTS and intent != p_intent:
@@ -1816,15 +2000,23 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
         args = _write_args(intent, out, image_url)
         think.append(f"쓰기 인자: {_slot_summary(args)}")
         missing = _missing_slot_keys(intent, args)
-        if missing:
-            think.append(f"부족한 슬롯: {', '.join(missing)}")
+        # Open draft session: sync card from chat, never mint plan until structured submit
+        if active_draft or missing:
+            if missing:
+                think.append(f"부족한 슬롯: {', '.join(missing)}")
+            else:
+                think.append("초안 세션 유지 → 카드 동기화 (채팅으로 승인안 미생성)")
             return _with_meta(
                 _ask_payload(intent, text, args, out, missing),
                 source,
                 think,
                 "agent-ask",
                 intent,
-                f"ask — {intent} 슬롯 부족 ({', '.join(missing)})",
+                (
+                    f"ask — {intent} 슬롯 부족 ({', '.join(missing)})"
+                    if missing
+                    else f"ask — {intent} 초안 동기화"
+                ),
             )
         if intent == "register_product" and "stock" not in args:
             args["stock"] = int(out.get("stock") or 10)

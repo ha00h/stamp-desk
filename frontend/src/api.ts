@@ -1,4 +1,4 @@
-import type { OperatorRequestBody, OperatorRequestResult } from './types'
+import type { OperatorRequestBody, OperatorRequestResult, WriteDraftBody } from './types'
 
 const DEFAULT_TIMEOUT_MS = 60_000
 
@@ -41,6 +41,10 @@ export function jsonBody(data: unknown): RequestInit {
 
 export function operatorRequest(body: OperatorRequestBody) {
   return api<OperatorRequestResult>('/operator/requests', jsonBody(body))
+}
+
+export function submitWriteDraft(body: WriteDraftBody) {
+  return api<OperatorRequestResult>('/operator/write-drafts', jsonBody(body))
 }
 
 export type SseHandler = {

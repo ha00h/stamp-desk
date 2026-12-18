@@ -233,6 +233,39 @@ def operator_request(body: OperatorIn):
                                actions, [doc["id"]] if doc else [], model="operator")
     return {"inquiry_id": iid, "plan": plan, "preview": body.dict()}
 
+
+class WriteDraftIn(BaseModel):
+    intent: str
+    args: dict
+    text: str = ""
+
+
+@app.post("/operator/write-drafts")
+def operator_write_draft(body: WriteDraftIn):
+    """우측 초안 카드 제출 → 승인 직전 처리안만 생성 (실행 없음)."""
+    from . import operator_agent
+    try:
+        result = operator_agent.create_write_plan(
+            db, body.intent, body.args or {}, text=body.text or ""
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    if result.get("mode") != "write" or not result.get("plan_id"):
+        raise HTTPException(400, result.get("message") or "처리안을 만들지 못했습니다.")
+    return {
+        "inquiry_id": None,
+        "plan": {
+            "id": result["plan_id"],
+            "reply_draft": result.get("message") or "",
+            "risk_level": result.get("risk_level") or "yellow",
+            "risk_reasons": "[]",
+            "actions": "[]",
+        },
+        "preview": result.get("args") or body.args,
+        "result": result,
+    }
+
+
 class ChatHistoryTurn(BaseModel):
     role: str
     content: str
