@@ -52,6 +52,11 @@ INTENT_SCHEMA = {
         "order_id": {"type": "string"},
         "inquiry_id": {"type": "string"},
         "member_q": {"type": "string"},
+        "grade": {"type": "string"},
+        "min_point": {"type": "integer"},
+        "max_point": {"type": "integer"},
+        "point_lt": {"type": "integer"},
+        "point_gt": {"type": "integer"},
         "status": {"type": "string"},
         "answer": {"type": "string"},
     },
@@ -59,7 +64,9 @@ INTENT_SCHEMA = {
         "mode", "intent", "topic",
         "name", "price", "stock", "delta", "category", "description",
         "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
-        "visible", "order_id", "inquiry_id", "member_q", "status", "answer",
+        "visible", "order_id", "inquiry_id", "member_q",
+        "grade", "min_point", "max_point", "point_lt", "point_gt",
+        "status", "answer",
     ],
     "additionalProperties": False,
 }
@@ -93,7 +100,10 @@ SYSTEM = (
     "- member_q: 회원 검색어(이름·이메일). "
     "'문채원의 회원 정보' → member_q=문채원. "
     "'회원 정보/목록 가져와'처럼 대상이 없으면 빈 문자열. "
-    "'정보','목록','현황','등급','포인트'는 검색어가 아니다.\n"
+    "'정보','목록','현황'은 검색어가 아니다.\n"
+    "- grade: 회원 등급 필터(VIP|골드|일반). 'VIP 회원' → grade=VIP.\n"
+    "- min_point/max_point/point_lt/point_gt: 포인트 구간 필터. "
+    "'포인트 2000 이상 회원' → min_point=2000.\n"
     "- status: 주문/문의 상태 필터 또는 변경 목표값. 없으면 빈 문자열.\n"
     "- answer: 문의 답변 본문. 없으면 빈 문자열.\n"
     "- price/stock: 등록·수정 값만. 조회 필터에 쓰지 마라.\n"
@@ -402,7 +412,7 @@ def _rule_intent(text: str, products) -> Optional[str]:
         k in t
         for k in (
             "목록", "리스트", "보여", "알려", "조회", "가져와", "검색",
-            "찾아", "정보",
+            "찾아", "정보", "등급", "포인트", "VIP", "골드", "일반",
         )
     ):
         return "list_members"
@@ -1368,6 +1378,11 @@ def _rule_slots(text: str, products) -> dict:
         "order_id": "",
         "inquiry_id": "",
         "member_q": "",
+        "grade": "",
+        "min_point": 0,
+        "max_point": 0,
+        "point_lt": 0,
+        "point_gt": 0,
         "status": "",
         "answer": "",
     }
@@ -1410,6 +1425,53 @@ def _rule_slots(text: str, products) -> dict:
             token = _sanitize_member_q(mq.group(1))
             if token:
                 out["member_q"] = token
+        # 등급: VIP 회원 / 골드 등급만 / 일반 회원
+        grade_m = re.search(
+            r"(VIP|vip|골드|일반)\s*(?:등급|회원|멤버)?",
+            text,
+        ) or re.search(
+            r"(?:등급|회원\s*등급)\s*(?:이|가|은|는)?\s*(VIP|vip|골드|일반)",
+            text,
+        )
+        if grade_m:
+            g = grade_m.group(1)
+            out["grade"] = "VIP" if g.lower() == "vip" else g
+            if out.get("member_q") and out["member_q"].lower() in ("vip", "골드", "일반"):
+                out["member_q"] = ""
+        # 포인트: 2000 이상 / 500 미만 / 1000~3000
+        p_min = re.search(
+            r"포인트(?:가|는|을|를)?\s*(\d[\d,]*)\s*(?:점|P|p)?\s*(?:이상|부터|초과)",
+            text,
+        ) or re.search(
+            r"(\d[\d,]*)\s*(?:포인트|점|P|p)\s*(?:이상|부터|초과)",
+            text,
+        )
+        p_max = re.search(
+            r"포인트(?:가|는|을|를)?\s*(\d[\d,]*)\s*(?:점|P|p)?\s*(?:이하|까지)",
+            text,
+        ) or re.search(
+            r"(\d[\d,]*)\s*(?:포인트|점|P|p)\s*(?:이하|까지)",
+            text,
+        )
+        p_lt = re.search(
+            r"포인트(?:가|는|을|를)?\s*(\d[\d,]*)\s*(?:점|P|p)?\s*미만",
+            text,
+        ) or re.search(
+            r"(\d[\d,]*)\s*(?:포인트|점|P|p)\s*미만",
+            text,
+        )
+        p_gt = re.search(
+            r"포인트(?:가|는|을|를)?\s*(\d[\d,]*)\s*(?:점|P|p)?\s*(?:보다\s*많|초과)",
+            text,
+        )
+        if p_min:
+            out["min_point"] = int(p_min.group(1).replace(",", ""))
+        if p_max:
+            out["max_point"] = int(p_max.group(1).replace(",", ""))
+        if p_lt:
+            out["point_lt"] = int(p_lt.group(1).replace(",", ""))
+        if p_gt:
+            out["point_gt"] = int(p_gt.group(1).replace(",", ""))
     st = re.search(
         r"상태\s*(?:를|을|는|가)?\s*([A-Za-z가-힣0-9_\-]+)",
         text,
@@ -1715,6 +1777,16 @@ def _slot_summary(slots: dict) -> str:
         parts.append(f"inquiry_id={slots['inquiry_id']}")
     if slots.get("member_q"):
         parts.append(f"member_q={slots['member_q']}")
+    if slots.get("grade"):
+        parts.append(f"grade={slots['grade']}")
+    if slots.get("min_point"):
+        parts.append(f"min_point={slots['min_point']}")
+    if slots.get("max_point"):
+        parts.append(f"max_point={slots['max_point']}")
+    if slots.get("point_lt"):
+        parts.append(f"point_lt={slots['point_lt']}")
+    if slots.get("point_gt"):
+        parts.append(f"point_gt={slots['point_gt']}")
     if slots.get("status"):
         parts.append(f"status={slots['status']}")
     if slots.get("answer"):
@@ -1747,6 +1819,11 @@ def _empty_slots():
         "order_id": "",
         "inquiry_id": "",
         "member_q": "",
+        "grade": "",
+        "min_point": 0,
+        "max_point": 0,
+        "point_lt": 0,
+        "point_gt": 0,
         "status": "",
         "answer": "",
     }

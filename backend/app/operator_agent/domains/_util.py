@@ -74,11 +74,25 @@ def resolve_columns(domain: str, slots: Optional[dict], text: str, normalize_fn,
 
 def member_filters_from_slots(slots: Optional[dict] = None) -> dict:
     slots = slots or {}
+
+    def _int(key):
+        v = slots.get(key)
+        if v in (None, "", 0, "0"):
+            return 0
+        try:
+            return int(str(v).replace(",", ""))
+        except (TypeError, ValueError):
+            return 0
+
     return {
         "q": (slots.get("member_q") or slots.get("q") or "").strip(),
         "email": (slots.get("email") or "").strip(),
         "name_like": (slots.get("name_like") or "").strip(),
         "grade": (slots.get("grade") or "").strip(),
+        "min_point": _int("min_point"),
+        "max_point": _int("max_point"),
+        "point_lt": _int("point_lt"),
+        "point_gt": _int("point_gt"),
     }
 
 
@@ -132,6 +146,16 @@ def ok_list(intent, domain, label, rows, cols, filters, meta, think):
         filt_bits.append(f"문의={filters['inquiry_id']}")
     if filters.get("email"):
         filt_bits.append(f"이메일={filters['email']}")
+    if filters.get("grade"):
+        filt_bits.append(f"등급={filters['grade']}")
+    if filters.get("min_point"):
+        filt_bits.append(f"포인트≥{filters['min_point']}")
+    if filters.get("max_point"):
+        filt_bits.append(f"포인트≤{filters['max_point']}")
+    if filters.get("point_lt"):
+        filt_bits.append(f"포인트<{filters['point_lt']}")
+    if filters.get("point_gt"):
+        filt_bits.append(f"포인트>{filters['point_gt']}")
     head = " · ".join(filt_bits)
     if intent.startswith("get_"):
         msg = f"{label} 1건을 가져왔습니다." if rows else f"{label}을(를) 찾지 못했습니다."

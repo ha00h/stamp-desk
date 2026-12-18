@@ -95,6 +95,11 @@ def _llm_from_rules(db):
             "order_id": "",
             "inquiry_id": "",
             "member_q": "",
+            "grade": "",
+            "min_point": 0,
+            "max_point": 0,
+            "point_lt": 0,
+            "point_gt": 0,
             "status": "",
             "answer": "",
         }
@@ -141,6 +146,11 @@ def _llm_from_rules(db):
             "order_id": slots.get("order_id") or "",
             "inquiry_id": slots.get("inquiry_id") or "",
             "member_q": slots.get("member_q") or "",
+            "grade": slots.get("grade") or "",
+            "min_point": int(slots.get("min_point") or 0),
+            "max_point": int(slots.get("max_point") or 0),
+            "point_lt": int(slots.get("point_lt") or 0),
+            "point_gt": int(slots.get("point_gt") or 0),
             "status": slots.get("status") or "",
             "answer": slots.get("answer") or "",
         }
@@ -337,12 +347,50 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(cols, ["id", "email"])
         self.assertEqual(r.get("columns"), ["id", "email"])
 
+    def test_list_members_grade_filter(self):
+        sample = [
+            {"id": "m1", "name": "A", "email": "a@x.com", "grade": "VIP", "point": 100},
+            {"id": "m2", "name": "B", "email": "b@x.com", "grade": "일반", "point": 50},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_members",
+            side_effect=lambda f=None, c=None: (
+                [r for r in sample if not (f or {}).get("grade") or r["grade"] == (f or {}).get("grade")],
+                {"http": "mock", "filters": f or {}},
+            ),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "VIP 회원 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_members")
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("grade"), "VIP")
+        self.assertIn("등급=VIP", r.get("message", ""))
+
+    def test_list_members_min_point_filter(self):
+        sample = [
+            {"id": "m1", "name": "A", "email": "a@x.com", "grade": "VIP", "point": 3000},
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_members",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "포인트 2000 이상 회원 보여줘")
+        self.assertTrue(r["ok"])
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("min_point"), 2000)
+
     def test_domain_filter_column_whitelists(self):
         from app.adapter import members, orders, inquiries, products
 
         self.assertEqual(
             members.normalize_filters({"q": "홍", "min_price": 1000, "visible": 1}),
             {"q": "홍"},
+        )
+        self.assertEqual(
+            members.normalize_filters({"grade": "vip", "min_point": 2000}),
+            {"grade": "VIP", "min_point": 2000},
         )
         self.assertEqual(
             orders.normalize_filters({"status": "paid", "stock_lt": 5, "q": ""}),
