@@ -472,6 +472,39 @@ def _missing_slot_keys(intent: str, args: dict) -> list:
     return missing
 
 
+def _example_for_missing(intent: str, missing: list) -> str:
+    """예시는 아직 비어 있는 슬롯만 — 이미 확인된 값은 넣지 않음."""
+    miss = set(missing or [])
+    if intent == "register_product":
+        parts = []
+        if "name" in miss:
+            parts.append("윙스팬")
+        if "price" in miss:
+            parts.append("42000원")
+        if "stock" in miss:
+            parts.append("재고 10개")
+        return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
+    if intent == "adjust_stock":
+        parts = []
+        if "name" in miss:
+            parts.append("캐스캐디아")
+        if "delta" in miss:
+            parts.append("재고 +5")
+        return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
+    if intent == "update_product":
+        parts = []
+        if "name" in miss:
+            parts.append("아크 노바")
+        if "update_fields" in miss:
+            parts.append("가격 79000원으로")
+        return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
+    if intent == "hide_product":
+        return "예: 아크 노바 비공개로 해줘" if "name" in miss else "이어서 알려주세요."
+    if intent == "check_stock":
+        return "예: 브라스 재고 있어?" if "name" in miss else "이어서 알려주세요."
+    return "이어서 알려주세요."
+
+
 def _clarify(intent: str, text: str, args: Optional[dict] = None) -> str:
     args = args or {}
     missing = _missing_slot_keys(intent, args)
@@ -491,17 +524,10 @@ def _clarify(intent: str, text: str, args: Optional[dict] = None) -> str:
     if intent in WRITE_INTENTS or intent == "check_stock":
         miss_labels = [_SLOT_LABELS.get(m, m) for m in missing] or ["추가 정보"]
         head = f"{', '.join(known)}까지 확인했어요. " if known else ""
-        examples = {
-            "register_product": "예: 42000원 재고 10개",
-            "adjust_stock": "예: 캐스캐디아 재고 +5",
-            "update_product": "예: 아크 노바 가격 79000원으로",
-            "hide_product": "예: 아크 노바 비공개로 해줘",
-            "check_stock": "예: 브라스 재고 있어?",
-        }
         need = ", ".join(miss_labels)
         return (
             f"{head}아직 필요한 정보: {need}. "
-            f"{examples.get(intent, '이어서 알려주세요.')}"
+            f"{_example_for_missing(intent, missing)}"
         )
 
     if len(text.strip()) <= 4:
@@ -829,6 +855,115 @@ def _find_product(db, name: str):
     return next((p for p in products if p["name"] == hit_name), None)
 
 
+def _levenshtein(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            ins, delete, sub = cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + (ca != cb)
+            cur.append(min(ins, delete, sub))
+        prev = cur
+    return prev[-1]
+
+
+def _similar_product_names(query: str, products, limit: int = 3) -> list:
+    """Rank catalog names by edit distance + prefix/contain boost. Drop weak matches."""
+    q = (query or "").strip()
+    if not q or not products:
+        return []
+    scored = []
+    for p in products:
+        name = (p.get("name") if isinstance(p, dict) else p) or ""
+        if not name:
+            continue
+        dist = _levenshtein(q, name)
+        # Normalize: allow roughly 1 edit per 4 chars, min threshold 3
+        max_dist = max(3, (len(q) + 2) // 3)
+        if dist > max_dist and q not in name and name[:2] != q[:2]:
+            continue
+        score = dist
+        if name.startswith(q) or q.startswith(name[: max(2, len(q) - 1)]):
+            score -= 1.5
+        if q in name or name in q:
+            score -= 1.0
+        # Shared prefix length bonus
+        pref = 0
+        for ca, cb in zip(q, name):
+            if ca != cb:
+                break
+            pref += 1
+        score -= pref * 0.25
+        scored.append((score, dist, name))
+    scored.sort(key=lambda x: (x[0], x[1], len(x[2])))
+    out, seen = [], set()
+    for _s, dist, name in scored:
+        if name in seen:
+            continue
+        if dist > max(3, (len(q) + 2) // 3) and q not in name:
+            continue
+        seen.add(name)
+        out.append(name)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _suggest_message(lookup: str, candidates: list) -> str:
+    if not candidates:
+        return (
+            f"'{lookup}' 상품을 찾지 못해 변경안을 만들지 않았습니다. "
+            "상품명을 확인해 다시 요청해 주세요."
+        )
+    if len(candidates) == 1:
+        return (
+            f"'{lookup}' 상품을 찾지 못했습니다. "
+            f"'{candidates[0]}' 맞나요? (맞아요 / 아니요)"
+        )
+    lines = "\n".join(f"- {i}. {n}" for i, n in enumerate(candidates, 1))
+    return (
+        f"'{lookup}' 상품을 찾지 못했습니다. 아래 중 어느 상품인가요?\n"
+        f"{lines}\n"
+        "번호나 상품명으로 답해 주세요."
+    )
+
+
+_YES_RE = re.compile(r"^(맞|응|네|예|ㅇㅇ|좋아|그래|확인|진행)(아|아요|요|습니다)?[!?.]*$")
+_NO_RE = re.compile(r"^(아니|아니요|아뇨|ㄴㄴ|틀렸|다른)(요|다|습니다)?[!?.]*$")
+
+
+def _resolve_name_suggest(text: str, suggest: dict) -> Optional[str]:
+    """Return chosen catalog name, 'reject', or None if unclear."""
+    candidates = list((suggest or {}).get("candidates") or [])
+    if not candidates:
+        return None
+    t = (text or "").strip()
+    if not t:
+        return None
+    if _NO_RE.match(t) or t in ("아니", "아니요", "아뇨"):
+        return "reject"
+    # numeric pick
+    m = re.match(r"^(\d+)\s*[번.]?$", t)
+    if m:
+        idx = int(m.group(1)) - 1
+        if 0 <= idx < len(candidates):
+            return candidates[idx]
+    # exact / contained candidate name
+    for name in sorted(candidates, key=len, reverse=True):
+        if name == t or name in t or t in name:
+            return name
+    if _YES_RE.match(t) or any(k in t for k in ("맞아", "맞아요", "네 ", "예 ", "응")):
+        if len(candidates) == 1:
+            return candidates[0]
+        return None
+    return None
+
+
 def _build_changes(db, intent: str, args: dict):
     """Only the fields the request actually touches — before → after."""
     lookup = args.get("product_name") or args.get("name") or ""
@@ -1099,10 +1234,17 @@ def _merge_slots(base: dict, incoming: dict) -> dict:
     return merged
 
 
-def _should_continue_pending(pending_intent: str, new_intent: str, out: dict) -> bool:
+def _should_continue_pending(pending_intent: str, new_intent: str, out: dict,
+                             pending: Optional[dict] = None) -> bool:
     """슬롯만 채우는 후속 발화는 이전 write 인텐트를 유지."""
     if new_intent in ("list_products", "inventory"):
         return False
+    # Name-suggest confirm turns are often unknown / short yes
+    if isinstance(pending, dict) and pending.get("suggest"):
+        if new_intent in (pending_intent, "unknown", "update_product", "check_stock"):
+            return True
+        if new_intent in WRITE_INTENTS:
+            return True
     if new_intent == pending_intent or new_intent == "unknown":
         return True
     # "가격은 42000원이야" / "재고 8개" → update·check_stock 오분류여도 등록 pending 이어받기
@@ -1438,19 +1580,27 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
             f"{c['label']} {c['before']}→{c['after']}" for c in diff.get("changes", [])
         ) or "(없음)")
     )
-    # Missing product / nothing to change → clarify, never mint an approval card
+    # Missing product / nothing to change → suggest similar names; no approval card yet
     if intent != "register_product" and (
         diff.get("warning") or not (diff.get("changes") or [])
     ):
         lookup = args.get("product_name") or args.get("name") or ""
-        catalog = [p["name"] for p in _known_products(db)]
-        sample = ", ".join(catalog[:6]) if catalog else "(목록 없음)"
-        think.append(f"상품 미발견/변경 없음 → 승인 카드 생략 ({lookup})")
-        msg = (
-            f"'{lookup}' 상품을 찾지 못해 변경안을 만들지 않았습니다. "
-            f"상품명을 확인해 다시 요청해 주세요."
-            + (f" 등록된 예: {sample}" if catalog else "")
+        products = _known_products(db)
+        candidates = _similar_product_names(lookup, products, limit=3)
+        think.append(
+            f"상품 미발견 → 승인 카드 생략 · 후보={candidates or '(없음)'} ({lookup})"
         )
+        msg = _suggest_message(lookup, candidates)
+        if not candidates:
+            sample = ", ".join(p["name"] for p in products[:6])
+            if sample:
+                msg += f" 등록된 예: {sample}"
+        slots = {k: v for k, v in (args or {}).items() if v not in ("", None)}
+        pending = {
+            "intent": intent,
+            "slots": slots,
+            "suggest": {"query": lookup, "candidates": candidates},
+        }
         return _with_meta(
             {
                 "ok": False,
@@ -1459,13 +1609,14 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
                 "message": msg,
                 "args": args,
                 "diff": diff,
-                "pending": None,
+                "candidates": candidates,
+                "pending": pending,
             },
             source,
             think,
             "agent-ask",
             intent,
-            f"ask — {intent} 대상 상품 없음 (승인 카드 없음)",
+            f"ask — {intent} 대상 상품 없음 · 후보 {len(candidates)}개",
         )
 
     iid = uid()
@@ -1517,11 +1668,74 @@ def _ask_payload(intent: str, text: str, args: dict, slots: dict, missing: list)
 
 def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
     """Act/ask/write/read routing after extract decided mode=act."""
+    # Resolve similar-name confirmation before normal pending merge
+    if pending and isinstance(pending, dict) and pending.get("suggest"):
+        p_intent = pending.get("intent")
+        p_slots = dict(pending.get("slots") or {})
+        choice = _resolve_name_suggest(text, pending.get("suggest") or {})
+        if choice == "reject":
+            think.append("이름 후보 거부 → 재입력 요청")
+            pending_keep = {
+                "intent": p_intent,
+                "slots": p_slots,
+                "suggest": {"query": (pending.get("suggest") or {}).get("query") or "", "candidates": []},
+            }
+            return _with_meta(
+                {
+                    "ok": False,
+                    "mode": "ask",
+                    "intent": p_intent,
+                    "message": "알겠습니다. 정확한 상품명을 다시 알려 주세요.",
+                    "pending": pending_keep,
+                },
+                source,
+                think,
+                "agent-ask",
+                p_intent or "unknown",
+                "ask — 이름 후보 거부",
+            )
+        if choice:
+            think.append(f"이름 후보 확정: {choice}")
+            p_slots["name"] = choice
+            p_slots["product_name"] = choice
+            args = _write_args(p_intent, p_slots, image_url)
+            # Ensure lookup uses confirmed catalog name
+            args["name"] = choice
+            if p_intent != "register_product":
+                args["product_name"] = choice
+            return _do_write(db, text, p_intent, args, f"suggest+{source}", think)
+        # Unclear reply with open candidates → re-prompt, keep pending
+        cands = (pending.get("suggest") or {}).get("candidates") or []
+        if cands and (
+            intent == "unknown"
+            or _YES_RE.match((text or "").strip())
+            or len((text or "").strip()) <= 4
+        ):
+            think.append("이름 후보 확인 모호 → 재질문")
+            return _with_meta(
+                {
+                    "ok": False,
+                    "mode": "ask",
+                    "intent": p_intent,
+                    "message": _suggest_message(
+                        (pending.get("suggest") or {}).get("query") or "",
+                        cands,
+                    ),
+                    "candidates": cands,
+                    "pending": pending,
+                },
+                source,
+                think,
+                "agent-ask",
+                p_intent or "unknown",
+                "ask — 이름 후보 재확인",
+            )
+
     if pending and isinstance(pending, dict) and pending.get("intent"):
         p_intent = pending.get("intent")
         p_slots = pending.get("slots") or {}
         if p_intent in WRITE_INTENTS or p_intent == "check_stock":
-            if _should_continue_pending(p_intent, intent, out):
+            if _should_continue_pending(p_intent, intent, out, pending=pending):
                 think.append(
                     f"이전 요청 이어받기: {p_intent} · 기존 슬롯 {_slot_summary(p_slots)}"
                 )
@@ -1594,7 +1808,9 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
         if intent == "register_product" and "stock" not in args:
             args["stock"] = int(out.get("stock") or 10)
         result = _do_write(db, text, intent, args, source, think)
-        result["pending"] = None
+        # Keep suggest/slot pending from ask; clear only after a real write plan
+        if result.get("mode") == "write":
+            result["pending"] = None
         return result
 
     return _with_meta(
@@ -1620,6 +1836,13 @@ def handle(db, text: str, image_url: str = "", pending: Optional[dict] = None,
     pending: 이전 ask에서 받은 {intent, slots} — 슬롯 이어채우기에 사용.
     history: 최근 대화 [{role, content}] — 지시어·후속 질문용.
     """
+    # Name-suggest confirmation wins over help misclassification ("맞아")
+    if pending and isinstance(pending, dict) and pending.get("suggest"):
+        choice = _resolve_name_suggest(text, pending.get("suggest") or {})
+        if choice is not None:
+            think = [f"입력: {text}", "이름 후보 pending 우선 처리"]
+            return _dispatch_act(db, text, image_url, pending, "unknown", {}, "pending", think)
+
     mode, intent, topic, out, source, think = _extract(db, text, history=history)
 
     if mode == "help":
@@ -1635,6 +1858,20 @@ def stream_events(db, text: str, image_url: str = "", pending: Optional[dict] = 
     help: meta → token* → done(full help payload)
     act/ask/write/read: meta → result(full JSON) → done
     """
+    if pending and isinstance(pending, dict) and pending.get("suggest"):
+        if _resolve_name_suggest(text, pending.get("suggest") or {}) is not None:
+            result = handle(db, text, image_url=image_url, pending=pending, history=history)
+            yield {
+                "event": "meta",
+                "mode": result.get("mode") or "ask",
+                "intent": result.get("intent") or "unknown",
+                "topic": "general",
+                "think": list(result.get("think") or []),
+            }
+            yield {"event": "result", "result": result}
+            yield {"event": "done", "result": result}
+            return
+
     mode, intent, topic, out, source, think = _extract(db, text, history=history)
     yield {
         "event": "meta",

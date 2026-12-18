@@ -244,6 +244,8 @@ class OperatorAgentTest(unittest.TestCase):
             self.assertEqual(r2["args"]["price"], 42000)
             self.assertEqual(r2["missing_slots"], ["stock"])
             self.assertIn("재고", r2["message"])
+            self.assertIn("예: 재고 10개", r2["message"])
+            self.assertNotIn("42000원 재고", r2["message"])
             r3 = operator_agent.handle(
                 self.db, "재고 8개", pending=r2["pending"]
             )
@@ -296,7 +298,7 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["args"]["name"], "아크 노바")
         self.assertEqual(r["args"]["price"], 79000)
 
-    def test_update_unknown_product_no_approval_card(self):
+    def test_update_unknown_product_suggests_similar(self):
         with self._offline():
             r = operator_agent.handle(
                 self.db, "글룸헤이브의 가격을 52000원으로 변경할래"
@@ -305,7 +307,45 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertFalse(r.get("ok"))
         self.assertIsNone(r.get("plan_id"))
         self.assertIn("찾지 못", r["message"])
+        self.assertIn("글룸헤이븐", r.get("candidates") or [])
+        self.assertTrue(r.get("pending", {}).get("suggest", {}).get("candidates"))
         self.assertNotEqual(r["trace"]["branch"], "agent-write")
+
+    def test_suggest_confirm_creates_approval_card(self):
+        with self._offline():
+            r1 = operator_agent.handle(
+                self.db, "글룸헤이브의 가격을 52000원으로 변경할래"
+            )
+            self.assertEqual(r1["mode"], "ask")
+            r2 = operator_agent.handle(
+                self.db, "맞아", pending=r1["pending"]
+            )
+        self.assertTrue(r2["ok"])
+        self.assertEqual(r2["mode"], "write")
+        self.assertTrue(r2.get("plan_id"))
+        self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+        self.assertEqual(r2["args"]["price"], 52000)
+        self.assertIsNone(r2.get("pending"))
+
+    def test_suggest_pick_by_name_creates_card(self):
+        with self._offline():
+            r1 = operator_agent.handle(
+                self.db, "글룸헤이브의 가격을 52000원으로 변경할래"
+            )
+            r2 = operator_agent.handle(
+                self.db, "글룸헤이븐", pending=r1["pending"]
+            )
+        self.assertEqual(r2["mode"], "write")
+        self.assertEqual(r2["args"]["name"], "글룸헤이븐")
+
+    def test_unknown_name_no_weak_candidates(self):
+        with self._offline():
+            r = operator_agent.handle(
+                self.db, "ㅋㅋㅋㅋ존재하지않는상품XYZ의 가격을 1000원으로 변경할래"
+            )
+        self.assertEqual(r["mode"], "ask")
+        self.assertIsNone(r.get("plan_id"))
+        self.assertEqual(r.get("candidates") or [], [])
 
     def test_update_price_does_not_rename(self):
         with self._offline():
