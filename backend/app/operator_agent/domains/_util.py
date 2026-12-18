@@ -32,8 +32,14 @@ COLUMN_ALIASES = {
     "inquiry": {
         "상태": "status",
         "고객": "customer_ref",
+        "회원": "customer_ref",
+        "제목": "title",
+        "타이틀": "title",
         "내용": "body",
         "본문": "body",
+        "답글": "answer",
+        "답변": "answer",
+        "회신": "answer",
         "채널": "channel",
         "문의일": "created_at",
         "일자": "created_at",
@@ -125,12 +131,15 @@ def order_filters_from_slots(slots: Optional[dict] = None) -> dict:
 
 def inquiry_filters_from_slots(slots: Optional[dict] = None) -> dict:
     slots = slots or {}
-    return {
-        "q": (slots.get("q") or "").strip(),
+    out = {
+        "q": (slots.get("inquiry_q") or slots.get("q") or "").strip(),
         "status": (slots.get("status") or "").strip(),
         "inquiry_id": (slots.get("inquiry_id") or "").strip(),
         "customer_ref": (slots.get("customer_ref") or "").strip(),
     }
+    if "has_answer" in slots and slots.get("has_answer") is not None:
+        out["has_answer"] = slots.get("has_answer")
+    return out
 
 
 def ask(intent: str, domain: str, message: str, missing, slots: dict):
@@ -181,6 +190,8 @@ def ok_list(intent, domain, label, rows, cols, filters, meta, think):
         filt_bits.append(f"운송장={filters['tracking_no']}")
     if filters.get("customer_ref"):
         filt_bits.append(f"고객={filters['customer_ref']}")
+    if "has_answer" in filters and filters.get("has_answer") is not None:
+        filt_bits.append("답글있음" if filters.get("has_answer") else "답글없음")
     head = " · ".join(filt_bits)
     if intent.startswith("get_"):
         msg = f"{label} 1건을 가져왔습니다." if rows else f"{label}을(를) 찾지 못했습니다."

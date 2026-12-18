@@ -61,6 +61,9 @@ INTENT_SCHEMA = {
         "min_total": {"type": "integer"},
         "max_total": {"type": "integer"},
         "tracking_no": {"type": "string"},
+        "inquiry_q": {"type": "string"},
+        # 문의 답글 유무 필터: 1=있음, 0=없음, 2=미지정
+        "has_answer": {"type": "integer"},
         "status": {"type": "string"},
         "answer": {"type": "string"},
     },
@@ -70,7 +73,7 @@ INTENT_SCHEMA = {
         "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
         "visible", "order_id", "inquiry_id", "member_q",
         "grade", "min_point", "max_point", "point_lt", "point_gt",
-        "order_q", "min_total", "max_total", "tracking_no",
+        "order_q", "min_total", "max_total", "tracking_no", "inquiry_q", "has_answer",
         "status", "answer",
     ],
     "additionalProperties": False,
@@ -112,9 +115,15 @@ SYSTEM = (
     "- order_q: 주문 검색어(고객명·운송장·상품명). '문채원의 주문' → order_q=문채원.\n"
     "- min_total/max_total: 주문 금액 구간. '5만원 이상 주문' → min_total=50000.\n"
     "- tracking_no: 운송장 번호. 없으면 빈 문자열.\n"
+    "- inquiry_q: 문의 검색어(고객명·제목). '정도윤의 문의' → inquiry_q=정도윤. "
+    "'답변이 필요한 문의'처럼 대상 고객이 없으면 빈 문자열. "
+    "'글','필요','있어'는 검색어가 아니다.\n"
     "- status: 주문/문의 상태 필터 또는 변경 목표값. "
-    "주문은 paid|shipped|delivered (결제완료·배송중·배송완료). 없으면 빈 문자열.\n"
-    "- answer: 문의 답변 본문. 없으면 빈 문자열.\n"
+    "주문은 paid|shipped|delivered (결제완료·배송중·배송완료). "
+    "문의는 open|answered (대기·미답변|답변완료). "
+    "문의 답변 여부는 status와 answer(답글) 유무를 함께 본다. 없으면 빈 문자열.\n"
+    "- has_answer: 문의 답글 유무 필터. 있음=1, 없음=0, 미지정=2.\n"
+    "- answer: 문의에 남길 답변 본문(쓰기). 없으면 빈 문자열.\n"
     "- price/stock: 등록·수정 값만. 조회 필터에 쓰지 마라.\n"
     "- min_price/max_price/min_stock/max_stock/stock_lt/stock_gt/visible: 상품 목록 필터. "
     "visible: 공개=1, 비공개=0, 전체=-1, 미지정=2.\n"
@@ -196,6 +205,25 @@ ORDER_Q_STOP = {
     "찾아", "찾아줘", "가져와", "가져와줘", "보여줘", "알려줘",
     "전부", "전체", "모든", "주문", "오더", "상태", "금액", "합계",
 }
+INQUIRY_Q_STOP = {
+    "목록", "리스트", "현황", "조회", "정보", "게시판", "게시글", "검색",
+    "찾아", "찾아줘", "가져와", "가져와줘", "보여줘", "알려줘",
+    "전부", "전체", "모든", "문의", "상담", "상태", "제목", "내용",
+    "대기", "미답변", "답변", "답변완료", "답글", "글", "글이", "글은", "글에",
+    "필요", "필요한", "있어", "있나요", "있을까", "있나", "있는지",
+}
+INQUIRY_STATUS_WORDS = (
+    ("답변완료", "answered"),
+    ("답글완료", "answered"),
+    ("처리완료", "answered"),
+    ("미답변", "open"),
+    ("미처리", "open"),
+    ("답글없", "open"),
+    ("answered", "answered"),
+    ("open", "open"),
+    ("대기", "open"),
+    ("신규", "open"),
+)
 # 주문 상태 한국어 → 샵 코드 (adapter.orders.STATUS_ALIASES 와 맞춤)
 ORDER_STATUS_WORDS = (
     ("배송완료", "delivered"),
@@ -461,14 +489,35 @@ def _rule_intent(text: str, products) -> Optional[str]:
         or re.search(r"[가-힣A-Za-z0-9]{2,}\s*의\s*.{0,16}주문", t)
     ):
         return "list_orders"
-    if ("문의" in t or "상담" in t) and any(
-        k in t for k in ("답변", "답장", "회신")
-    ) and not any(k in t for k in ("방법", "어떻게")):
-        return "answer_inquiry"
-    if ("문의" in t or "상담" in t) and any(
-        k in t for k in ("목록", "리스트", "현황", "보여", "알려", "조회", "가져와", "대기")
+    if ("문의" in t or "상담" in t or "게시판" in t) and (
+        any(
+            k in t
+            for k in (
+                "목록", "리스트", "현황", "보여", "알려", "조회", "가져와",
+                "대기", "미답변", "답변완료", "답글", "게시", "필요", "있어",
+            )
+        )
+        or re.search(r"[가-힣A-Za-z0-9]{2,}\s*의\s*.{0,16}문의", t)
+        or re.search(r"답변(?:이|을|가)?\s*필요|답글(?:이|을|가)?\s*필요", t)
     ):
         return "list_inquiries"
+    # 답변 쓰기 — '답변완료 문의 목록' 같은 조회와 구분
+    if ("문의" in t or "상담" in t) and any(
+        k in t for k in ("답변해", "답장해", "회신해", "답변 남", "답변을")
+    ) and not any(k in t for k in ("방법", "어떻게", "답변완료", "미답변")):
+        return "answer_inquiry"
+    if (
+        ("문의" in t or "상담" in t)
+        and any(k in t for k in ("답변", "답장", "회신"))
+        and not any(
+            k in t
+            for k in (
+                "방법", "어떻게", "답변완료", "미답변",
+                "목록", "리스트", "현황", "보여", "알려", "조회", "가져와",
+            )
+        )
+    ):
+        return "answer_inquiry"
     # 가격 필터 조회: "50000원 보다 비싼 상품만 보여줘"
     if re.search(r"\d[\d,]*\s*원", t) and any(
         k in t for k in ("이상", "이하", "보다 비", "보다 싼", "초과", "미만", "비싼", "싼 ")
@@ -552,6 +601,20 @@ def _sanitize_member_q(q: str) -> str:
     if token in MEMBER_Q_STOP or bare in MEMBER_Q_STOP:
         return ""
     if len(token) < 2:
+        return ""
+    return token
+
+
+def _sanitize_inquiry_q(q: str) -> str:
+    token = (q or "").strip()
+    if not token:
+        return ""
+    bare = re.sub(r"[은는이가을를의만]$", "", token)
+    if token in INQUIRY_Q_STOP or bare in INQUIRY_Q_STOP:
+        return ""
+    if len(token) < 2:
+        return ""
+    if any(alias in token for alias, _ in INQUIRY_STATUS_WORDS):
         return ""
     return token
 
@@ -1424,6 +1487,8 @@ def _rule_slots(text: str, products) -> dict:
         "min_total": 0,
         "max_total": 0,
         "tracking_no": "",
+        "inquiry_q": "",
+        "has_answer": None,
         "status": "",
         "answer": "",
     }
@@ -1444,6 +1509,45 @@ def _rule_slots(text: str, products) -> dict:
     ) or re.search(r"\binquiry[_-]?id\s*[=:]?\s*([A-Za-z0-9\-_]{4,})", text, re.I)
     if iid:
         out["inquiry_id"] = iid.group(1)
+    if "문의" in text or "상담" in text or "게시판" in text:
+        compact = text.replace(" ", "")
+        for alias, canon in INQUIRY_STATUS_WORDS:
+            if alias.replace(" ", "") in compact:
+                out["status"] = canon
+                # 상태 별칭이 곧 답글 유무를 의미하면 has_answer도 맞춤
+                if canon == "answered":
+                    out["has_answer"] = True
+                elif canon == "open":
+                    out["has_answer"] = False
+                break
+        # "답변이 필요한 문의" → 대기(답글 없음). 쓰기 answer 슬롯이 아님.
+        if re.search(r"답변(?:이|을|가)?\s*필요|답글(?:이|을|가)?\s*필요", text):
+            out["has_answer"] = False
+            out["status"] = "open"
+            out["answer"] = ""
+            out["inquiry_q"] = ""
+        # 답글 유무 명시 문구가 있으면 덮어씀
+        elif re.search(r"답글\s*있|답변\s*있|회신\s*있", text):
+            out["has_answer"] = True
+            out["status"] = out.get("status") or "answered"
+        elif re.search(r"답글\s*없|답변\s*없|회신\s*없|미답변", text):
+            out["has_answer"] = False
+            out["status"] = out.get("status") or "open"
+        # 고객명 검색: 'X의 문의' 또는 '문의 검색/찾아 X' 만 (문의 글이 오탐 방지)
+        iq = re.search(
+            r"([가-힣A-Za-z0-9@._\-]{2,})\s*의\s*(?:.{0,12}?\s*)?문의",
+            text,
+        ) or re.search(
+            r"문의\s*(?:검색|찾아(?:서|줘)?|조회)\s*"
+            r"([가-힣A-Za-z0-9@._\-]{2,})",
+            text,
+        )
+        if iq and not out.get("inquiry_q"):
+            token = _sanitize_inquiry_q(iq.group(1))
+            if token:
+                out["inquiry_q"] = token
+        elif out.get("inquiry_q"):
+            out["inquiry_q"] = _sanitize_inquiry_q(out["inquiry_q"])
     if "회원" in text or "멤버" in text:
         # "문채원의 회원 정보" / "회원 홍길동 찾아" — '정보' 등은 검색어 아님
         mq = (
@@ -1575,8 +1679,18 @@ def _rule_slots(text: str, products) -> dict:
     )
     if st and not out.get("status"):
         out["status"] = st.group(1)
-    if any(k in text for k in ("답변", "답장", "회신")):
-        ans = re.search(r"(?:답변|답장|회신)\s*(?:은|는|:)?\s*[「\"']?(.+?)[」\"']?\s*$", text)
+    # 쓰기용 답변 본문 — '답변이 필요/답변완료/목록' 조회 문장은 제외
+    if any(k in text for k in ("답변", "답장", "회신")) and not any(
+        k in text
+        for k in (
+            "답변완료", "미답변", "목록", "리스트", "보여줘", "현황",
+            "답변이 필요", "답변 필요", "답글이 필요", "답글 필요",
+        )
+    ) and not re.search(r"답변(?:이|을|가)?\s*필요|답글(?:이|을|가)?\s*필요", text):
+        ans = re.search(
+            r"(?:답변|답장|회신)\s*(?:은|는|을|를|:)\s*[「\"']?(.+?)[」\"']?\s*$",
+            text,
+        )
         if ans and len(ans.group(1).strip()) >= 2:
             out["answer"] = ans.group(1).strip()
 
@@ -1892,6 +2006,12 @@ def _slot_summary(slots: dict) -> str:
         parts.append(f"max_total={slots['max_total']}")
     if slots.get("tracking_no"):
         parts.append(f"tracking_no={slots['tracking_no']}")
+    if slots.get("inquiry_q"):
+        parts.append(f"inquiry_q={slots['inquiry_q']}")
+    if slots.get("has_answer") is True:
+        parts.append("has_answer=있음")
+    elif slots.get("has_answer") is False:
+        parts.append("has_answer=없음")
     if slots.get("status"):
         parts.append(f"status={slots['status']}")
     if slots.get("answer"):
@@ -1933,6 +2053,8 @@ def _empty_slots():
         "min_total": 0,
         "max_total": 0,
         "tracking_no": "",
+        "inquiry_q": "",
+        "has_answer": None,
         "status": "",
         "answer": "",
     }
@@ -1952,6 +2074,19 @@ def _merge_llm_slots(text: str, products, out: dict, rule_slots: dict, think: li
                 continue
             if n in (0, 1, -1):
                 merged["visible"] = n
+            continue
+        if k == "has_answer":
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                if isinstance(v, bool):
+                    merged["has_answer"] = v
+                continue
+            if n == 1:
+                merged["has_answer"] = True
+            elif n == 0:
+                merged["has_answer"] = False
+            # 2 = 미지정
             continue
         if v in ("", 0, None):
             continue
@@ -2023,6 +2158,11 @@ def _merge_llm_slots(text: str, products, out: dict, rule_slots: dict, think: li
         if cleaned_q != merged["member_q"]:
             think.append(f"member_q 폐기(일반어): {merged['member_q']}")
         merged["member_q"] = cleaned_q
+    if merged.get("inquiry_q"):
+        cleaned_iq = _sanitize_inquiry_q(str(merged["inquiry_q"]))
+        if cleaned_iq != merged["inquiry_q"]:
+            think.append(f"inquiry_q 폐기(일반어): {merged['inquiry_q']}")
+        merged["inquiry_q"] = cleaned_iq
     return merged
 
 
@@ -2070,6 +2210,15 @@ def _scrub_domain_read_slots(intent: str, slots: dict, think: Optional[list] = N
         out["member_q"] = ""
         out["order_q"] = ""
         out["order_id"] = ""
+        # 조회에는 쓰기용 answer 본문이 섞이면 안 됨
+        if out.get("answer"):
+            if think is not None:
+                think.append(f"inquiry 조회용으로 answer 슬롯 제거: {str(out.get('answer'))[:40]}")
+            out["answer"] = ""
+        if out.get("status"):
+            from ..adapter import inquiries as inquiry_adapter
+            out["status"] = inquiry_adapter.normalize_status(out["status"])
+        out["inquiry_q"] = _sanitize_inquiry_q(str(out.get("inquiry_q") or ""))
     if cleared and think is not None:
         think.append(f"도메인 조회용으로 상품 슬롯 제거: {', '.join(cleared)}")
     return out

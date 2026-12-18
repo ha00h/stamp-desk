@@ -158,7 +158,9 @@ const COL_LABELS: Record<string, string> = {
   customer_ref: '고객',
   total: '합계',
   product_name: '상품',
+  title: '제목',
   body: '내용',
+  answer: '답글',
   channel: '채널',
   id: 'ID',
 }
@@ -167,12 +169,16 @@ function colLabel(col: string, domain?: string, columns?: string[]) {
   const memberish =
     domain === 'member' ||
     !!columns?.some((c) => c === 'grade' || c === 'point' || c === 'email')
+  const inquiryish =
+    domain === 'inquiry' ||
+    !!columns?.some((c) => c === 'title' || c === 'body' || c === 'answer')
   if (col === 'name') {
     if (memberish) return '이름'
     if (domain === 'product' || !domain) return '상품'
     return '이름'
   }
   if (col === 'created_at' && memberish) return '가입'
+  if (col === 'created_at' && inquiryish) return '문의일'
   return COL_LABELS[col] || col
 }
 
@@ -192,6 +198,24 @@ function cellValue(col: string, row: Record<string, unknown>) {
   if (col === 'point') {
     const n = typeof raw === 'number' ? raw : Number(raw)
     return Number.isFinite(n) ? n.toLocaleString('ko-KR') : String(raw)
+  }
+  if (col === 'status') {
+    const s = String(raw)
+    if (s === 'open') return '대기'
+    if (s === 'answered') return '답변완료'
+    if (s === 'paid') return '결제완료'
+    if (s === 'shipped') return '배송중'
+    if (s === 'delivered') return '배송완료'
+    return s
+  }
+  if (col === 'answer') {
+    const s = raw == null ? '' : String(raw).trim()
+    return s || '—'
+  }
+  if (col === 'body') {
+    const s = raw == null ? '' : String(raw)
+    if (s.length > 80) return s.slice(0, 80) + '…'
+    return s || '—'
   }
   if (col === 'stock') return `${raw}개`
   if (col === 'visible') return visibleLabel(typeof raw === 'number' ? raw : Number(raw))

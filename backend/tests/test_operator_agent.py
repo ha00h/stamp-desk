@@ -104,6 +104,8 @@ def _llm_from_rules(db):
             "min_total": 0,
             "max_total": 0,
             "tracking_no": "",
+            "inquiry_q": "",
+            "has_answer": 2,
             "status": "",
             "answer": "",
         }
@@ -159,6 +161,12 @@ def _llm_from_rules(db):
             "min_total": int(slots.get("min_total") or 0),
             "max_total": int(slots.get("max_total") or 0),
             "tracking_no": slots.get("tracking_no") or "",
+            "inquiry_q": slots.get("inquiry_q") or "",
+            "has_answer": (
+                1 if slots.get("has_answer") is True
+                else 0 if slots.get("has_answer") is False
+                else 2
+            ),
             "status": slots.get("status") or "",
             "answer": slots.get("answer") or "",
         }
@@ -409,8 +417,12 @@ class OperatorAgentTest(unittest.TestCase):
             {"status": "paid", "min_total": 50000},
         )
         self.assertEqual(
-            inquiries.normalize_filters({"status": "open", "name_like": "x"}),
+            inquiries.normalize_filters({"status": "대기", "name_like": "x"}),
             {"status": "open"},
+        )
+        self.assertEqual(
+            inquiries.normalize_filters({"status": "답변완료", "q": "정도윤"}),
+            {"status": "answered", "q": "정도윤"},
         )
         self.assertIn("visible", products.normalize_columns(["id", "name", "visible"]))
         self.assertEqual(members.normalize_columns(["email", "hack"]), ["email"])
@@ -467,7 +479,15 @@ class OperatorAgentTest(unittest.TestCase):
 
     def test_list_inquiries_domain_read(self):
         sample = [
-            {"id": "i1", "status": "open", "customer_ref": "c1", "body": "배송요", "created_at": "2026-01-01", "channel": "shop"},
+            {
+                "id": "i1",
+                "status": "open",
+                "customer_ref": "정도윤",
+                "title": "신작 입고",
+                "body": "다음 달 신작 일정 알려주세요.",
+                "answer": None,
+                "created_at": "2026-01-01",
+            },
         ]
         with self._offline(), patch.object(
             operator_agent.agent.adapter, "list_inquiries", return_value=(sample, {"http": "mock"})
@@ -477,6 +497,81 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["intent"], "list_inquiries")
         self.assertEqual(r.get("domain"), "inquiry")
         self.assertEqual(len(r.get("rows") or []), 1)
+        self.assertEqual(
+            r.get("columns"),
+            ["id", "customer_ref", "title", "status", "body", "answer", "created_at"],
+        )
+
+    def test_list_inquiries_status_and_customer_filters(self):
+        sample = [
+            {
+                "id": "i1",
+                "status": "open",
+                "customer_ref": "정도윤",
+                "title": "신작 입고",
+                "body": "일정요",
+                "answer": None,
+                "created_at": "2026-01-01",
+            },
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_inquiries",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "정도윤의 대기 문의 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_inquiries")
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("status"), "open")
+        self.assertEqual((call_filters or {}).get("q"), "정도윤")
+        self.assertEqual((call_filters or {}).get("has_answer"), False)
+
+    def test_inquiry_open_answered_uses_answer_field(self):
+        from app.adapter import inquiries
+
+        open_row = {"status": "open", "answer": None}
+        weird = {"status": "open", "answer": "이미 답함"}
+        answered = {"status": "answered", "answer": "안내드렸습니다"}
+        empty_answered = {"status": "answered", "answer": ""}
+        self.assertTrue(inquiries.is_open(open_row))
+        self.assertFalse(inquiries.is_answered(open_row))
+        self.assertTrue(inquiries.is_answered(weird))
+        self.assertTrue(inquiries.is_answered(answered))
+        self.assertFalse(inquiries.is_open(empty_answered))  # status=answered 우선
+        self.assertTrue(inquiries.is_answered(empty_answered))
+
+    def test_list_inquiries_needs_reply_no_q_or_answer_slot(self):
+        """'답변이 필요한 문의 글이 있어?' → open/has_answer만, inquiry_q·answer 없음."""
+        sample = [
+            {
+                "id": "i1",
+                "status": "open",
+                "customer_ref": "정도윤",
+                "title": "신작",
+                "body": "일정요",
+                "answer": None,
+                "created_at": "2026-01-01",
+            },
+        ]
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_inquiries",
+            return_value=(sample, {"http": "mock"}),
+        ) as mock_list:
+            r = operator_agent.handle(self.db, "답변이 필요한 문의 글이 있어?")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["intent"], "list_inquiries")
+        call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
+        self.assertEqual((call_filters or {}).get("status"), "open")
+        self.assertEqual((call_filters or {}).get("has_answer"), False)
+        self.assertFalse((call_filters or {}).get("q"))
+        self.assertNotIn("글이", r.get("message", ""))
+        # 쓰기 answer 슬롯이 조회에 안 섞였는지
+        self.assertFalse(any("answer 슬롯" in str(x) for x in (r.get("think") or [])))
+        slots_line = next((x for x in (r.get("think") or []) if "슬롯" in str(x) and "도메인 조회" in str(x)), "")
+        self.assertNotIn("inquiry_q=", slots_line)
+        self.assertNotIn("answer=", slots_line.replace("has_answer=", ""))
 
     def test_inventory_is_read_branch(self):
         with self._offline():
