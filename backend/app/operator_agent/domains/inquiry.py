@@ -63,6 +63,11 @@ def read_list(
         adapter.inquiries.normalize_columns,
         adapter.inquiries.DEFAULT_LIST_COLUMNS,
     )
+    # 대기(open)·답글없음만 볼 때는 답글 컬럼이 항상 비어 있으므로 제외
+    # (명시적으로 columns 슬롯을 준 경우는 그대로 둠)
+    if not slots.get("columns"):
+        if filters.get("status") == "open" or filters.get("has_answer") is False:
+            columns = [c for c in columns if c != "answer"]
     try:
         rows, meta = adapter.list_inquiries(filters, columns)
     except adapter.AdapterError as e:

@@ -748,6 +748,9 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 10px;
+  max-height: 132px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 .agent-chip {
   border: 1px solid var(--line);

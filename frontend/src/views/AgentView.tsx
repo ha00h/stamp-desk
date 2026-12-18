@@ -184,10 +184,54 @@ type Props = {
 const MODEL_LABEL = 'Qwen3.5-9B'
 const HISTORY_MAX = 12
 const EXAMPLES = [
+  // 도움말
+  '뭐 할 수 있어?',
   '상품 등록하는 방법 알려줘',
+  '승인 카드는 언제 나와?',
+  // 상품 조회
   '상품 리스트 가져와',
+  '재고 현황 보여줘',
+  '윙스팬 재고 있어?',
+  '재고가 10개 미만인 상품 보여줘',
+  '재고가 10개 미만인 상품의 이름만 알려줘',
+  '비공개 상품 보여줘',
+  '전략 카테고리 상품 목록',
+  '5만원 이상 상품 보여줘',
+  // 상품 쓰기
+  '윙스팬 55000원 재고 10개로 등록해줘',
+  '캐스캐디아 42000원 재고 8개 가족 카테고리로 등록',
+  '글룸헤이븐 가격을 200000원으로 바꿔줘',
+  '아줄 재고를 5개 늘려줘',
+  '도미니언 재고를 3개 줄여줘',
+  '테스트 상품 비공개로 해줘',
+  '클릭테스트 상품 삭제해줘',
+  // 회원
+  '회원 목록 보여줘',
+  '문채원의 회원 정보 보여줘',
+  'VIP 회원만 보여줘',
+  '골드 등급 회원 목록',
+  '포인트 2000 이상 회원 보여줘',
+  '포인트 500 미만 회원 알려줘',
+  '회원 이메일만 보여줘',
+  // 주문
+  '주문 현황 보여줘',
+  '문채원의 주문내역 보여줘',
+  '배송중 주문 보여줘',
+  '결제완료 주문 목록',
+  '배송완료된 주문 보여줘',
+  '5만원 이상 주문 보여줘',
+  // 문의 조회
+  '문의 게시판 보여줘',
   '답변이 필요한 문의 보여줘',
+  '대기 문의 보여줘',
+  '답변완료 문의 보여줘',
+  '정도윤의 문의 보여줘',
+  '이서연 문의 글 가져와줘',
+  '재입고 관련 문의 있어?',
+  // 문의 답글
   '정도윤 문의에 내일 입고 예정입니다 라고 답변해줘',
+  '이서연 문의에 단체 할인은 10인 이상부터 가능합니다 라고 답변해줘',
+  '오태양 문의에 예약 구매는 어렵습니다 라고 답글 달아줘',
 ]
 
 function sleep(ms: number) {
@@ -360,7 +404,19 @@ function formatChangeValue(field: string, value: string | number | null) {
   return String(value)
 }
 
+function isEmptyChangeBefore(value: string | number | null | undefined) {
+  if (value === null || value === undefined) return true
+  if (typeof value === 'number') return false
+  const s = String(value).trim()
+  return !s || s === '—' || s === '-' || s === '(없음)' || s === '없음'
+}
+
 function ChangeDiff({ diff }: { diff: OperatorDiff }) {
+  const changes = diff.changes || []
+  // 신규 등록·첫 답글처럼 현재값이 전부 비면 항목·내용만 보여 준다
+  const valueOnly =
+    changes.length > 0 && changes.every((c) => isEmptyChangeBefore(c.before))
+
   return (
     <div className="agent-diff">
       <div className="agent-diff-head">
@@ -368,25 +424,42 @@ function ChangeDiff({ diff }: { diff: OperatorDiff }) {
         <span>{diff.product}</span>
       </div>
       {diff.warning ? <div className="agent-diff-warn">{diff.warning}</div> : null}
-      {diff.changes.length ? (
+      {changes.length ? (
         <table className="agent-product-table">
           <thead>
             <tr>
               <th>항목</th>
-              <th>현재</th>
-              <th>변경</th>
+              {valueOnly ? <th>내용</th> : (
+                <>
+                  <th>현재</th>
+                  <th>변경</th>
+                </>
+              )}
             </tr>
           </thead>
           <tbody>
-            {diff.changes.map((c) => (
-              <tr key={c.field}>
-                <td>{c.label}</td>
-                <td>{formatChangeValue(c.field, c.before)}</td>
-                <td>
-                  <b>{formatChangeValue(c.field, c.after)}</b>
-                </td>
-              </tr>
-            ))}
+            {changes.map((c) =>
+              valueOnly ? (
+                <tr key={c.field}>
+                  <td>{c.label}</td>
+                  <td>
+                    <b>{formatChangeValue(c.field, c.after)}</b>
+                  </td>
+                </tr>
+              ) : (
+                <tr key={c.field}>
+                  <td>{c.label}</td>
+                  <td>
+                    {isEmptyChangeBefore(c.before)
+                      ? ''
+                      : formatChangeValue(c.field, c.before)}
+                  </td>
+                  <td>
+                    <b>{formatChangeValue(c.field, c.after)}</b>
+                  </td>
+                </tr>
+              ),
+            )}
           </tbody>
         </table>
       ) : (

@@ -1469,11 +1469,13 @@ def _build_changes(db, intent: str, args: dict):
                     subject = f"{who} · {title}".strip(" ·")
             except adapter.AdapterError:
                 pass
-        add("answer", "답글", before_ans or "(없음)", answer or None)
+        # 기존 답글이 없으면 before를 비워 승인 카드가 '내용'만 보이게 함
+        before = (before_ans or "").strip() or None
+        add("answer", "답글", before, answer or None)
         return {"product": subject, "action": "문의 답글", "changes": changes}
 
     if intent == "update_order_status":
-        add("order_id", "주문", None, args.get("order_id"))
+        # 주문 ID는 헤더에만 — 변경 행은 상태만
         add("status", "상태", None, args.get("status"))
         return {
             "product": args.get("order_id") or "주문",
@@ -1482,7 +1484,6 @@ def _build_changes(db, intent: str, args: dict):
         }
 
     if intent == "update_inquiry_status":
-        add("inquiry_id", "문의", None, args.get("inquiry_id"))
         add("status", "상태", None, args.get("status"))
         return {
             "product": args.get("inquiry_id") or "문의",
@@ -1495,6 +1496,7 @@ def _build_changes(db, intent: str, args: dict):
     current = _find_product(db, lookup)
 
     if intent == "register_product":
+        # 신규 등록: before 없음 → 카드에서 항목·내용만 표시
         add("name", "상품명", None, args.get("name"))
         add("price", "가격", None, args.get("price"))
         add("stock", "재고", None, args.get("stock"))

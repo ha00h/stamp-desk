@@ -614,6 +614,9 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertNotIn("문의", labels)  # ID는 변경 항목이 아님 (헤더에만)
         self.assertNotIn("inquiry_id", fields)
         self.assertNotIn("상품", (diff.get("warning") or ""))
+        ans = next(c for c in (diff.get("changes") or []) if c.get("field") == "answer")
+        self.assertTrue(ans.get("before") in (None, ""))  # 빈 현재 → UI는 내용만
+        self.assertEqual(ans.get("after"), "내일 입고 예정입니다")
 
     def test_list_inquiries_needs_reply_no_q_or_answer_slot(self):
         """'답변이 필요한 문의 글이 있어?' → open/has_answer만, inquiry_q·answer 없음."""
@@ -674,7 +677,9 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertIn("customer_ref", cols)
         self.assertIn("status", cols)
         self.assertNotEqual(cols, ["id", "answer"])
+        self.assertNotIn("answer", cols)  # open·답글없음이면 답글 컬럼 제외
         self.assertIn("title", r.get("columns") or [])
+        self.assertNotIn("answer", r.get("columns") or [])
 
     def test_inventory_is_read_branch(self):
         with self._offline():
