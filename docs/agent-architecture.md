@@ -47,7 +47,10 @@ C/U/D는 **승인 카드** 후에만 샵 반영.
 
 ### 허용 columns
 
-`id`, `name`, `price`, `stock`, `category`
+`id`, `name`, `price`, `stock`, `category`, `visible`
+
+기본 목록 SQL도 `visible`을 SELECT에 포함. 필터: `1` 공개, `0` 비공개, `-1` 전체.
+샵 `/adapter/products`가 공개만 주면 비공개·전체는 `/api/admin/products` 폴백.
 
 ### SQL
 

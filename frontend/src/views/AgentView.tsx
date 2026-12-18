@@ -144,6 +144,13 @@ const COL_LABELS: Record<string, string> = {
   price: '가격',
   stock: '재고',
   category: '카테고리',
+  visible: '공개',
+}
+
+function visibleLabel(v: number | undefined) {
+  if (v === 0) return '비공개'
+  if (v === 1) return '공개'
+  return '—'
 }
 
 function ProductTable({
@@ -156,11 +163,11 @@ function ProductTable({
   highlight?: 'low' | 'out'
 }) {
   const cols =
-    columns?.filter((c) => c !== 'id' && c !== 'visible') ??
-    (['name', 'price', 'stock', 'category'] as const).filter((c) =>
+    columns?.filter((c) => c !== 'id') ??
+    (['name', 'price', 'stock', 'category', 'visible'] as const).filter((c) =>
       products.some((p) => (p as Record<string, unknown>)[c] !== undefined),
     )
-  const viewCols = cols.length ? cols : ['name', 'price', 'stock', 'category']
+  const viewCols = cols.length ? cols : ['name', 'price', 'stock', 'category', 'visible']
 
   return (
     <table className="agent-product-table">
@@ -191,6 +198,7 @@ function ProductTable({
                   return <td key={c}>{p.stock != null ? `${p.stock}개` : '—'}</td>
                 if (c === 'name') return <td key={c}>{p.name || '—'}</td>
                 if (c === 'category') return <td key={c}>{p.category || '—'}</td>
+                if (c === 'visible') return <td key={c}>{visibleLabel(p.visible)}</td>
                 return <td key={c}>{String((p as Record<string, unknown>)[c] ?? '—')}</td>
               })}
             </tr>

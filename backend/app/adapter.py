@@ -18,14 +18,19 @@ LIST_FILTER_KEYS = (
     "stock_lt", "stock_gt",
     "category",
     "name_eq", "name_like",
+    # 1=공개, 0=비공개, -1=전체(공개+비공개). 미지정이면 키 자체 없음 → 공개만.
+    "visible",
 )
-LIST_COLUMN_KEYS = ("id", "name", "price", "stock", "category")
+LIST_COLUMN_KEYS = ("id", "name", "price", "stock", "category", "visible")
+
+
+DEFAULT_LIST_COLUMNS = ("id", "name", "price", "stock", "category", "visible")
 
 
 def normalize_columns(columns=None) -> list:
-    """Whitelist projection columns. Empty → all standard cols."""
+    """Whitelist projection columns. Empty → full default set including visible."""
     if not columns:
-        return list(LIST_COLUMN_KEYS)
+        return list(DEFAULT_LIST_COLUMNS)
     if isinstance(columns, str):
         raw = [c.strip() for c in columns.split(",") if c.strip()]
     else:
@@ -35,11 +40,11 @@ def normalize_columns(columns=None) -> list:
         c = c.lower()
         if c in LIST_COLUMN_KEYS and c not in out:
             out.append(c)
-    return out or list(LIST_COLUMN_KEYS)
+    return out or list(DEFAULT_LIST_COLUMNS)
 
 
 def normalize_filters(filters=None) -> dict:
-    """Keep only supported list filters. 0 is valid for stock/price bounds."""
+    """Keep only supported list filters. 0 is unset for most ints; visible 0 is real."""
     if not filters:
         return {}
     out = {}
@@ -47,6 +52,20 @@ def normalize_filters(filters=None) -> dict:
         if k not in filters:
             continue
         v = filters[k]
+        if k == "visible":
+            if v in (None, ""):
+                continue
+            if isinstance(v, str) and v.strip().lower() in ("all", "any", "*"):
+                out["visible"] = -1
+                continue
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                continue
+            # 1=공개, 0=비공개, -1=전체. 그 외(예: 2=미지정)는 무시
+            if n in (0, 1, -1):
+                out["visible"] = n
+            continue
         if k in ("category", "name_eq", "name_like"):
             s = str(v or "").strip()
             if s:
@@ -70,7 +89,13 @@ def product_list_sql(filters=None, columns=None) -> str:
     f = normalize_filters(filters)
     cols = normalize_columns(columns)
     select = ", ".join(cols)
-    where = ["COALESCE(visible, 1) = 1"]
+    where = []
+    vis = f.get("visible")
+    if vis is None or vis == 1:
+        where.append("COALESCE(visible, 1) = 1")
+    elif vis == 0:
+        where.append("COALESCE(visible, 1) = 0")
+    # vis == -1 → no visibility clause (전체)
     if "min_price" in f:
         where.append(f"price >= {int(f['min_price'])}")
     if "max_price" in f:
@@ -92,6 +117,8 @@ def product_list_sql(filters=None, columns=None) -> str:
     if "name_like" in f:
         nm = str(f["name_like"]).replace("'", "''")
         where.append(f"name LIKE '%{nm}%'")
+    if not where:
+        where = ["1=1"]
     return (
         f"SELECT {select} FROM product WHERE "
         + " AND ".join(where)
@@ -104,7 +131,7 @@ def product_list_path(filters=None, columns=None) -> str:
     cols = normalize_columns(columns)
     params = {k: f[k] for k in LIST_FILTER_KEYS if k in f}
     # only send columns when not the full default set
-    if cols != list(LIST_COLUMN_KEYS):
+    if cols != list(DEFAULT_LIST_COLUMNS):
         params["columns"] = ",".join(cols)
     if not params:
         return "/adapter/products"
@@ -136,6 +163,15 @@ def _apply_filters_rows(rows: list, filters=None) -> list:
     if "name_like" in f:
         needle = f["name_like"].lower()
         out = [p for p in out if needle in (p.get("name") or "").lower()]
+    if "visible" in f:
+        if f["visible"] == -1:
+            pass
+        else:
+            want = int(f["visible"])
+            out = [p for p in out if int(p.get("visible", 1) or 0) == want]
+    elif any("visible" in (p or {}) for p in out):
+        # 기본: 공개만 (어댑터가 visible을 줄 때 로컬 보정)
+        out = [p for p in out if int(p.get("visible", 1) or 0) == 1]
     return out
 
 
@@ -143,8 +179,8 @@ def local_product_sql(filters=None, columns=None) -> str:
     """Local stamp_desk.db has no visible column."""
     f = normalize_filters(filters)
     cols = normalize_columns(columns)
-    # local always needs id for UI even if projecting
-    select_cols = list(cols)
+    # local always needs id for UI even if projecting; drop shop-only visible
+    select_cols = [c for c in cols if c != "visible"]
     if "id" not in select_cols:
         select_cols = ["id"] + select_cols
     select = ", ".join(select_cols)
@@ -192,19 +228,28 @@ def _call(method, path, body=None):
 def list_products(filters=None, columns=None):
     """Live shop catalog via GET /adapter/products[?filters&columns].
 
+    Adapter list is public-only. Requests for hidden or all products fall back
+    to GET /api/admin/products, then apply the same filters locally.
+
     Returns (rows, meta) where meta includes http path and reference SQL.
     """
     f = normalize_filters(filters)
     cols = normalize_columns(columns)
     path = product_list_path(f, cols)
     sql = product_list_sql(f, cols)
-    rows = _call("GET", path)
+    # Shop /adapter/products omits hidden rows; admin list includes visible=0.
+    if f.get("visible") in (0, -1):
+        http = "GET /api/admin/products"
+        rows = _call("GET", "/api/admin/products")
+    else:
+        http = f"GET {path}"
+        rows = _call("GET", path)
     if not isinstance(rows, list):
         raise AdapterError("adapter products: expected list")
     # Shop may ignore query params until it maps them to SQL — enforce locally.
     filtered = _apply_filters_rows(rows, f)
     meta = {
-        "http": f"GET {path}",
+        "http": http,
         "sql": sql,
         "filters": f,
         "columns": cols,

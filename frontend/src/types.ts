@@ -55,6 +55,7 @@ export type OperatorProductRow = {
   price?: number
   stock?: number
   category?: string
+  visible?: number
 }
 
 export type OperatorChange = {

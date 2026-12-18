@@ -28,11 +28,18 @@ def _llm_from_rules(db):
                             break
             stock_lt = int(slots.get("stock_lt") or 0)
             min_price = int(slots.get("min_price") or 0)
-            columns = "id,name,price,stock,category"
+            visible = slots.get("visible")
+            try:
+                visible_n = int(visible) if visible is not None else 2
+            except (TypeError, ValueError):
+                visible_n = 2
+            columns = "id,name,price,stock,category,visible"
             if stock_lt or ("재고" in req and "상품명" in req and "만" in req):
                 columns = "id,name,stock"
             elif "이름만" in req and "재고" not in req:
                 columns = "id,name"
+            if visible_n in (0, 1, -1) and "visible" not in columns:
+                columns = columns + ",visible"
             filters = {}
             if name_eq:
                 filters["name_eq"] = name_eq
@@ -40,6 +47,8 @@ def _llm_from_rules(db):
                 filters["stock_lt"] = stock_lt
             if min_price:
                 filters["min_price"] = min_price
+            if visible_n in (0, 1, -1):
+                filters["visible"] = visible_n
             from app import adapter as ad
             sql = ad.product_list_sql(filters, columns)
             return {
@@ -53,6 +62,7 @@ def _llm_from_rules(db):
                 "stock_lt": stock_lt,
                 "stock_gt": 0,
                 "category": "",
+                "visible": visible_n,
                 "sql_preview": sql,
             }
 
@@ -81,6 +91,7 @@ def _llm_from_rules(db):
             "max_stock": 0,
             "stock_lt": 0,
             "stock_gt": 0,
+            "visible": 2,
         }
         if help_topic and operator_agent.HELP_HINT_RE.search(text):
             # Mixed: how-to + act verb → help only
@@ -100,6 +111,11 @@ def _llm_from_rules(db):
                 }
             return None
         max_stock = slots.get("max_stock")
+        vis = slots.get("visible")
+        try:
+            visible = int(vis) if vis is not None else 2
+        except (TypeError, ValueError):
+            visible = 2
         return {
             "mode": "act",
             "intent": ruled,
@@ -116,6 +132,7 @@ def _llm_from_rules(db):
             "max_stock": int(max_stock) if max_stock is not None else 0,
             "stock_lt": int(slots.get("stock_lt") or 0),
             "stock_gt": int(slots.get("stock_gt") or 0),
+            "visible": visible,
         }
     return fake
 
@@ -201,6 +218,31 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertTrue(r["products"])
         self.assertTrue(all(p.get("name") == "캐스캐디아" for p in r["products"]))
         self.assertTrue(any("name_eq" in s or "상품명=캐스캐디아" in s for s in r["think"]))
+
+    def test_list_products_hidden_visible_filter(self):
+        catalog = [
+            {"id": "p1", "name": "공개게임", "price": 10000, "stock": 3, "category": "가족", "visible": 1},
+            {"id": "p2", "name": "숨긴게임", "price": 20000, "stock": 1, "category": "전략", "visible": 0},
+        ]
+        with patch.object(operator_agent.adapter, "list_products", side_effect=lambda f=None, c=None: (
+            [p for p in catalog if (f or {}).get("visible", 1) == -1
+             or int(p.get("visible", 1)) == int((f or {}).get("visible", 1))],
+            {"http": "mock", "sql": "", "filters": f or {}, "columns": c or [], "raw_count": 2, "count": 1},
+        )):
+            r = operator_agent.handle(self.db, "비공개 상품 보여줘")
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["mode"], "read")
+        self.assertEqual(r["intent"], "list_products")
+        self.assertEqual(r["filters"].get("visible"), 0)
+        self.assertTrue(r["products"])
+        self.assertTrue(all(int(p.get("visible", 1)) == 0 for p in r["products"]))
+        self.assertIn("비공개", r["message"])
+
+    def test_hide_still_write_when_action(self):
+        with self._offline():
+            r = operator_agent.handle(self.db, "아크 노바 비공개로 해줘")
+        self.assertEqual(r["intent"], "hide_product")
+        self.assertIn(r["mode"], ("write", "ask"))
 
     def test_inventory_is_read_branch(self):
         with self._offline():

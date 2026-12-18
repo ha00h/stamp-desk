@@ -44,11 +44,14 @@ INTENT_SCHEMA = {
         "max_stock": {"type": "integer"},
         "stock_lt": {"type": "integer"},
         "stock_gt": {"type": "integer"},
+        # 1=공개, 0=비공개, -1=전체, 2=미지정(조회 필터 없음)
+        "visible": {"type": "integer"},
     },
     "required": [
         "mode", "intent", "topic",
         "name", "price", "stock", "delta", "category", "description",
         "min_price", "max_price", "min_stock", "max_stock", "stock_lt", "stock_gt",
+        "visible",
     ],
     "additionalProperties": False,
 }
@@ -71,7 +74,7 @@ SYSTEM = (
     "- D(삭제): delete_product → 승인 후 영구 삭제. "
     "hide_product → 승인 후 비공개(숨김). 삭제≠비공개.\n"
     "intent:\n"
-    "- list_products: 상품 목록/필터 조회(가격·재고 조건, 이름만 알려줘 포함)\n"
+    "- list_products: 상품 목록/필터 조회(가격·재고·공개/비공개, 이름만 알려줘 포함)\n"
     "- inventory: 전체 재고 현황·기본 부족/품절 요약(구체 숫자 조건 없으면)\n"
     "- check_stock: 특정 상품 재고 확인\n"
     "- register_product: 신규 등록\n"
@@ -88,9 +91,12 @@ SYSTEM = (
     "'N원 이상/보다 비싼/초과'→min_price=N, 'N원 이하/보다 싼'→max_price=N. 없으면 0.\n"
     "- min_stock/max_stock: 재고 이상/이하(포함). '재고 N개 이상'→min_stock, '재고 N개 이하'→max_stock.\n"
     "- stock_lt/stock_gt: 재고 미만/초과(미포함). '재고 N개 미만/보다 적은'→stock_lt=N. 없으면 0.\n"
+    "- visible: 목록 공개 여부. '공개 상품/공개만'→1, '비공개 상품/숨긴 상품/비공개만'→0, "
+    "'전체 상품/공개·비공개 모두'→-1. 언급 없으면 2(미지정=기본 공개만).\n"
     "- category: 사용자가 명시한 가족·전략·협력·모험·경영만. 추측하지 말고 없으면 빈 문자열.\n"
     "- delta: 재고 증감만. 없으면 0.\n"
-    "조회(R)는 상품명이 필요 없을 수 있다. check_stock·C/U/D는 상품명이 필요하다."
+    "조회(R)는 상품명이 필요 없을 수 있다. check_stock·C/U/D는 상품명이 필요하다. "
+    "'비공개 상품 보여줘'는 hide가 아니라 list_products+visible=0."
 )
 
 HELP_SYSTEM = (
@@ -118,12 +124,13 @@ READ_SPEC_SCHEMA = {
         "stock_lt": {"type": "integer"},
         "stock_gt": {"type": "integer"},
         "category": {"type": "string"},
+        "visible": {"type": "integer"},
         "sql_preview": {"type": "string"},
     },
     "required": [
         "columns", "name_eq", "name_like",
         "min_price", "max_price", "min_stock", "max_stock",
-        "stock_lt", "stock_gt", "category", "sql_preview",
+        "stock_lt", "stock_gt", "category", "visible", "sql_preview",
     ],
     "additionalProperties": False,
 }
@@ -131,20 +138,23 @@ READ_SPEC_SCHEMA = {
 READ_SPEC_SYSTEM = (
     "너는 쇼핑몰 상품 조회 스펙 작성기다. SQL을 실행하지 말고 filters/columns만 채운다.\n"
     "이 스펙은 어댑터 GET /adapter/products 쿼리로 전달된다.\n"
-    "columns: 보여줄 컬럼을 콤마로. 허용=id,name,price,stock,category. "
-    "사용자가 일부만 원하면 그것만(가능하면 id 포함). 전체면 "
-    "'id,name,price,stock,category'.\n"
+    "columns: 보여줄 컬럼을 콤마로. 허용=id,name,price,stock,category,visible. "
+    "사용자가 일부만 원하면 그것만(가능하면 id 포함). 전체 기본은 "
+    "'id,name,price,stock,category,visible'.\n"
     "filters:\n"
     "- name_eq: 상품명 완전 일치 (예: '윙스팬이 상품명인')\n"
     "- name_like: 상품명 부분 일치\n"
     "- min_price/max_price, min_stock/max_stock, stock_lt/stock_gt, category\n"
-    "없으면 문자열은 '', 숫자는 0.\n"
+    "- visible: 1=공개만, 0=비공개만, -1=전체, 2=미지정(기본 공개만)\n"
+    "없으면 문자열은 '', 숫자는 0(visible만 미지정이면 2).\n"
     "sql_preview: 참고용 SELECT 한 줄(실행되지 않음). 스펙과 맞게 적어라.\n"
     "예: '재고와 상품명만' → columns='id,name,stock'\n"
+    "예: '비공개 상품 보여줘' → visible=0\n"
     "예: '윙스팬이 상품명인 목록' → name_eq='윙스팬', columns 전체 또는 id,name,..."
 )
 
-ALLOWED_READ_COLS = ("id", "name", "price", "stock", "category")
+ALLOWED_READ_COLS = ("id", "name", "price", "stock", "category", "visible")
+DEFAULT_READ_COLS = ("id", "name", "price", "stock", "category", "visible")
 
 NOISE_NAMES = {
     "새로운", "상품", "신규", "신상", "이거", "저거", "그거", "게임", "이름", "가격", "재고",
@@ -377,6 +387,15 @@ def _rule_intent(text: str, products) -> Optional[str]:
     if re.search(r"재고.{0,12}\d+", t) and any(
         k in t for k in ("미만", "이하", "이상", "초과", "보다 적", "보다 많", "부족한")
     ) and any(k in t for k in ("상품", "목록", "리스트", "보여", "알려", "이름", "조회", "필터")):
+        return "list_products"
+    # 공개/비공개 목록 조회 — hide_product(쓰기)보다 먼저
+    if re.search(
+        r"(비공개|숨긴|숨김|공개)\s*(상품|목록|리스트|만)|"
+        r"(공개|비공개).{0,6}(모두|전체)|전체\s*상품",
+        t,
+    ) and any(
+        k in t for k in ("보여", "알려", "목록", "리스트", "조회", "가져와", "뭐", "어떤", "상품")
+    ) and not re.search(r"(비공개|숨김)\s*(로|으로)|숨겨\s*줘|숨겨줘", t):
         return "list_products"
     if any(k in t for k in ("리스트", "목록", "전체 상품", "상품 보여", "상품 가져와", "상품 현황", "만 보여", "이름만")):
         return "list_products"
@@ -700,6 +719,14 @@ def _list_filters_from_slots(slots: Optional[dict] = None) -> dict:
     cat = (slots.get("category") or "").strip()
     if cat:
         f["category"] = cat
+    vis = slots.get("visible")
+    if vis is not None and vis != "" and vis != 2:
+        try:
+            n = int(vis)
+            if n in (0, 1, -1):
+                f["visible"] = n
+        except (TypeError, ValueError):
+            pass
     return f
 
 
@@ -716,6 +743,12 @@ def _filter_summary(filters: Optional[dict] = None) -> str:
         parts.append(f"상품명={f['name_eq']}")
     if f.get("name_like"):
         parts.append(f"상품명~{f['name_like']}")
+    if f.get("visible") == 0:
+        parts.append("비공개")
+    elif f.get("visible") == 1:
+        parts.append("공개")
+    elif f.get("visible") == -1:
+        parts.append("전체(공개+비공개)")
     if "min_price" in f:
         parts.append(f"{f['min_price']:,}원 이상")
     if "max_price" in f:
@@ -752,10 +785,18 @@ def _normalize_read_spec(out: Optional[dict], intent: str, slots: Optional[dict]
             s = str(out.get(k) or "").strip()
             if s:
                 filters[k] = s
+        vis = out.get("visible")
+        if vis is not None and vis != "" and vis != 2:
+            try:
+                n = int(vis)
+                if n in (0, 1, -1):
+                    filters["visible"] = n
+            except (TypeError, ValueError):
+                pass
         columns = adapter.normalize_columns(out.get("columns") or "")
         sql_preview = str(out.get("sql_preview") or "").strip()
     else:
-        columns = list(ALLOWED_READ_COLS)
+        columns = list(DEFAULT_READ_COLS)
         sql_preview = ""
 
     # check_stock은 상품명 힌트를 name_eq로 보완
@@ -765,6 +806,8 @@ def _normalize_read_spec(out: Optional[dict], intent: str, slots: Optional[dict]
 
     filters = adapter.normalize_filters(filters)
     columns = adapter.normalize_columns(columns)
+    if "visible" in filters and "visible" not in columns:
+        columns = list(columns) + ["visible"]
     ref_sql = adapter.product_list_sql(filters, columns)
     return {
         "filters": filters,
@@ -850,13 +893,20 @@ def _do_read(
     rows, src, meta = [], "db", None
     try:
         a_rows, a_meta = adapter.list_products(filters or None, columns)
-        rows = [{
-            "id": p.get("id"),
-            "name": p.get("name") or "",
-            "price": int(p.get("price") or 0),
-            "stock": int(p.get("stock") or 0),
-            "category": p.get("category") or "",
-        } for p in a_rows]
+        rows = []
+        for p in a_rows:
+            try:
+                vis = int(p.get("visible") if p.get("visible") is not None else 1)
+            except (TypeError, ValueError):
+                vis = 1
+            rows.append({
+                "id": p.get("id"),
+                "name": p.get("name") or "",
+                "price": int(p.get("price") or 0),
+                "stock": int(p.get("stock") or 0),
+                "category": p.get("category") or "",
+                "visible": vis,
+            })
         src = "adapter"
         meta = {
             **(a_meta or {}),
@@ -891,6 +941,11 @@ def _do_read(
             rows, src, meta = _catalog_source(db, filters=filters or None)
             if meta is not None:
                 meta = {**meta, "columns": columns, "sql_preview": spec["sql_preview"]}
+
+    # 로컬 DB에는 visible 컬럼이 없음 → 기본 공개(1)로 채움
+    for r in rows or []:
+        if "visible" not in r or r.get("visible") is None:
+            r["visible"] = 1
 
     if rows and rows[0].get("name") is not None:
         rows = sorted(rows, key=lambda r: r.get("name") or "")
@@ -1168,11 +1223,21 @@ def _rule_slots(text: str, products) -> dict:
         "max_stock": None,
         "stock_lt": 0,
         "stock_gt": 0,
+        "visible": None,
     }
 
     known = _match_product_name(text, products)
     if known:
         out["name"] = known
+
+    # 공개/비공개 목록 필터 (쓰기 '비공개로'와 구분)
+    if re.search(r"(비공개|숨긴|숨김)\s*(상품|목록|리스트|만)|비공개\s*만|숨긴\s*것만", text):
+        if not re.search(r"(비공개|숨김)\s*(로|으로)|숨겨\s*줘|숨겨줘", text):
+            out["visible"] = 0
+    elif re.search(r"공개\s*(상품|목록|리스트|만)|공개\s*만", text) and "비공개" not in text:
+        out["visible"] = 1
+    elif re.search(r"전체\s*상품|(공개|비공개).{0,6}(모두|전체)|(공개|비공개).{0,4}(공개|비공개)", text):
+        out["visible"] = -1
 
     # 목록 필터: 50000원 이상 / 보다 비싼 / 이하 / 보다 싼
     min_m = re.search(
@@ -1431,6 +1496,8 @@ def _slot_summary(slots: dict) -> str:
         parts.append(f"stock_lt={slots['stock_lt']}")
     if slots.get("stock_gt"):
         parts.append(f"stock_gt={slots['stock_gt']}")
+    if slots.get("visible") is not None and slots.get("visible") != 2:
+        parts.append(f"visible={slots['visible']}")
     if slots.get("stock"):
         parts.append(f"stock={slots['stock']}")
     if slots.get("delta"):
@@ -1455,6 +1522,7 @@ def _empty_slots():
         "max_stock": None,
         "stock_lt": 0,
         "stock_gt": 0,
+        "visible": None,
     }
 
 
@@ -1464,6 +1532,14 @@ def _merge_llm_slots(text: str, products, out: dict, rule_slots: dict, think: li
     # LLM overrides / fills
     for k, v in (out or {}).items():
         if k == "intent":
+            continue
+        if k == "visible":
+            try:
+                n = int(v)
+            except (TypeError, ValueError):
+                continue
+            if n in (0, 1, -1):
+                merged["visible"] = n
             continue
         if v in ("", 0, None):
             continue
