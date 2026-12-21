@@ -1,6 +1,7 @@
 """FastAPI entrypoint. Run: uvicorn app.main:app --reload (from backend/)"""
 import json
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -12,6 +13,12 @@ from . import service, simulator, pipeline
 
 db = DB("stamp_desk.db"); seed(db)
 app = FastAPI(title="Stamp Desk")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://ha00h.github.io"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 FRONTEND_INDEX = FRONTEND_DIST / "index.html"

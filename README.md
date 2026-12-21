@@ -14,7 +14,7 @@ Approval-first AI agent for commerce support operations.
   - 어댑터 API 실행
 
 > **공개 데모:** https://ha00h.github.io/stamp-desk/
-> 더미 데이터로 도는 정적 데모입니다. 승인 인박스 칸반과 에이전트 탭의 흐름을 브라우저에서 바로 볼 수 있습니다. 실제 로컬 LLM 분류·처리안 생성은 아래 로컬 실행에서 동작합니다.
+> GitHub Pages에 React 콘솔을 올리고, API는 Tailscale Funnel(`https://macbook-pro.tail4b5a54.ts.net`)로 로컬 백엔드에 연결합니다. Funnel·백엔드가 켜져 있어야 인박스·에이전트가 동작합니다.
 
 ![Stamp Desk 구조](https://shop.hyeheaglab.com/images/4d12f5e4-b3bf-4716-82ff-288b5e079f5f.png)
 
@@ -98,6 +98,31 @@ cd frontend && npm run dev
 
 테스트: `python3 -m unittest discover -s backend/tests`
 
+## GitHub Pages + Tailscale Funnel
+
+공개 데모는 Pages(UI) + Funnel(API) 조합입니다.
+
+```bash
+# 1) 로컬 백엔드 (Funnel이 붙을 포트)
+cd backend
+.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8010
+
+# 2) Tailscale Funnel (HTTPS 공개)
+tailscale funnel --bg 8010
+# 확인: curl -sI https://macbook-pro.tail4b5a54.ts.net/metrics/summary
+
+# 3) Pages용 프론트 빌드 → docs/ 동기화 후 커밋·푸시
+./scripts/deploy-pages.sh
+git add docs frontend backend/app/main.py scripts/deploy-pages.sh
+git commit -m "chore: GitHub Pages 데모를 Funnel API에 연결한다"
+git push
+```
+
+- Pages URL: https://ha00h.github.io/stamp-desk/
+- API base: `frontend/.env.pages`의 `VITE_API_BASE` (기본 Funnel 주소)
+- Funnel URL이 바뀌면 `.env.pages`를 고친 뒤 `./scripts/deploy-pages.sh`를 다시 실행하세요.
+- 맥이 꺼지거나 Funnel이 꺼지면 UI는 보이지만 API 호출은 실패합니다.
+
 ## 문서
 
 - [개념](docs/concept.md)
@@ -118,9 +143,8 @@ cd frontend && npm run dev
   - 이미지 업로드: 승인 카드·실제 상품 카드 표시
   - 프론트: React + Vite + TypeScript (운영 콘솔·쇼핑몰·상담)
   - LLM structured output: 스키마 강제 JSON
-  - 공개 더미 데모: GitHub Pages
+  - 공개 데모: GitHub Pages + Tailscale Funnel API
 - 남은 것
   - 데모 영상
   - 외부 API 경로 비교
   - RAG 임베딩 교체 검토 (지금은 키워드 RAG로 충분)
-  - 공개 데모에 운영자 자연어·문의 답글 장면 반영 여부 결정

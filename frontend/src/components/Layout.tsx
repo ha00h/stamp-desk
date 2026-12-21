@@ -72,7 +72,13 @@ export function Layout({ view, summary, onChangeView, children }: Props) {
     <div className="layout">
       <aside className="app-nav">
         <div className="nav-brand">
-          <img src="/stamp-mark.jpg" alt="" className="nav-logo" width={40} height={40} />
+          <img
+            src={`${import.meta.env.BASE_URL}stamp-mark.jpg`}
+            alt=""
+            className="nav-logo"
+            width={40}
+            height={40}
+          />
           <div className="nav-brand-text">
             <strong>Stamp</strong>
             <span>Desk</span>

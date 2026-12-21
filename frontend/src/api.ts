@@ -1,6 +1,11 @@
 import type { OperatorRequestResult, WriteDraftBody } from './types'
 
 const DEFAULT_TIMEOUT_MS = 60_000
+const API_BASE = String(import.meta.env.VITE_API_BASE || '').replace(/\/$/, '')
+
+function apiUrl(path: string): string {
+  return `${API_BASE}${path}`
+}
 
 type ApiOpts = RequestInit & { timeoutMs?: number }
 
@@ -14,7 +19,7 @@ export async function api<T = unknown>(path: string, opts?: ApiOpts): Promise<T>
   }
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(path, { ...init, signal: ctrl.signal })
+    const res = await fetch(apiUrl(path), { ...init, signal: ctrl.signal })
     if (!res.ok) {
       const text = await res.text()
       throw new Error(text || res.statusText)
@@ -63,7 +68,7 @@ export async function apiSse(
   }
   const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
   try {
-    const res = await fetch(path, {
+    const res = await fetch(apiUrl(path), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
       body: JSON.stringify(body),
