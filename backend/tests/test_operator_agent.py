@@ -360,8 +360,8 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertEqual(r["intent"], "list_members")
         cols = mock_list.call_args.args[1] if len(mock_list.call_args.args) > 1 else []
-        self.assertEqual(cols, ["id", "email"])
-        self.assertEqual(r.get("columns"), ["id", "email"])
+        self.assertEqual(cols, ["id", "name", "email"])
+        self.assertEqual(r.get("columns"), ["id", "name", "email"])
 
     def test_list_members_grade_filter(self):
         sample = [
@@ -396,6 +396,11 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertTrue(r["ok"])
         call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
         self.assertEqual((call_filters or {}).get("min_point"), 2000)
+        self.assertIn("name", r.get("columns") or [])
+        self.assertEqual(
+            r.get("columns"),
+            ["id", "name", "email", "grade", "point"],
+        )
 
     def test_domain_filter_column_whitelists(self):
         from app.adapter import members, orders, inquiries, products

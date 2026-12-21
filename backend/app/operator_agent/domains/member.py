@@ -25,6 +25,12 @@ def read_list(
         adapter.members.normalize_columns,
         adapter.members.DEFAULT_LIST_COLUMNS,
     )
+    # 누구인지 바로 보이게 이름은 항상 포함한다
+    if "name" not in columns:
+        if columns and columns[0] == "id":
+            columns = ["id", "name"] + columns[1:]
+        else:
+            columns = ["name"] + columns
     try:
         rows, meta = adapter.list_members(filters, columns)
     except adapter.AdapterError as e:

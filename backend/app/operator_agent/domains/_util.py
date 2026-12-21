@@ -69,7 +69,10 @@ def columns_hint_from_text(domain: str, text: str) -> list:
     # 문의: '답변/상태'는 필터 단어로 자주 쓰이므로 기본 select 유지
     if domain == "inquiry":
         return []
-    # 그 외: 단일 명확 요청만 — "회원 이메일 목록"
+    # 회원: '포인트/등급/이메일'은 필터로도 쓰이므로 '만'이 있을 때만 좁힌다
+    if domain == "member":
+        return []
+    # 그 외: 단일 명확 요청만 — "주문 상태 목록"
     if len(hits) == 1 and any(k in t for k in ("목록", "리스트", "보여", "알려", "가져와")):
         return hits
     return []
