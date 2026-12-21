@@ -585,15 +585,29 @@ function AgentApprovalCard({
 function ThinkBlock({
   think,
   trace,
+  live = false,
 }: {
   think?: string[]
   trace?: OperatorChatResult['trace']
+  live?: boolean
 }) {
+  const [open, setOpen] = useState(live)
+  useEffect(() => {
+    setOpen(live)
+  }, [live])
   if (!think?.length && !trace) return null
   return (
-    <details className="agent-think" open>
+    <details
+      className={`agent-think${live ? ' live' : ''}`}
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
       <summary>
+        <span className="agent-think-caret" aria-hidden>
+          {open ? '▾' : '▸'}
+        </span>
         think
+        {live ? <span className="agent-think-live">진행 중</span> : null}
         {trace ? (
           <span className="agent-think-summary">
             {trace.branch} · {trace.intent} · {trace.source}
@@ -1060,8 +1074,15 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       await typewriterInto(
         loadingId,
         msg,
-        <ThinkBlock think={r.think} trace={r.trace} />,
+        <ThinkBlock think={r.think} trace={r.trace} live />,
         34,
+      )
+      replace(
+        loadingId,
+        <div>
+          <ChatMarkdown text={msg} />
+          <ThinkBlock think={r.think} trace={r.trace} />
+        </div>,
       )
       return
     }
@@ -1112,10 +1133,18 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         loadingId,
         msg,
         <>
-          <ThinkBlock think={r.think} trace={r.trace} />
+          <ThinkBlock think={r.think} trace={r.trace} live />
           {table}
         </>,
         32,
+      )
+      replace(
+        loadingId,
+        <div>
+          <ChatMarkdown text={msg} />
+          <ThinkBlock think={r.think} trace={r.trace} />
+          {table}
+        </div>,
       )
       return
     }
@@ -1141,10 +1170,18 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         loadingId,
         msg,
         <>
-          <ThinkBlock think={r.think} trace={r.trace} />
+          <ThinkBlock think={r.think} trace={r.trace} live />
           {askTable}
         </>,
         34,
+      )
+      replace(
+        loadingId,
+        <div>
+          <ChatMarkdown text={msg} />
+          <ThinkBlock think={r.think} trace={r.trace} />
+          {askTable}
+        </div>,
       )
       return
     }
@@ -1159,7 +1196,12 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         'assistant',
         `승인 대기: ${r.intent || 'write'} ${a.name || ''}`.trim(),
       )
-      await typewriterInto(loadingId, preface, null, 30)
+      await typewriterInto(
+        loadingId,
+        preface,
+        <ThinkBlock think={r.think} trace={r.trace} live />,
+        30,
+      )
       replace(
         loadingId,
         renderApprovalCard({
@@ -1207,9 +1249,24 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     let displayed = ''
     const tokenQueue: string[] = []
     let paceDone: Promise<void> = Promise.resolve()
-    const box: { result: OperatorChatResult | null; mode: string } = {
+    const box: {
+      result: OperatorChatResult | null
+      mode: string
+      think: string[]
+    } = {
       result: null,
       mode: '',
+      think: [],
+    }
+
+    const showLiveThink = (label: string) => {
+      replace(
+        loadingId,
+        <div>
+          {label}
+          <ThinkBlock think={box.think} live />
+        </div>,
+      )
     }
 
     const paceTokens = () => {
@@ -1223,6 +1280,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
               <div>
                 <ChatMarkdown text={displayed} />
                 <span className="stream-cursor">▍</span>
+                {box.think.length ? <ThinkBlock think={box.think} live /> : null}
               </div>,
             )
             await sleep(32)
@@ -1246,13 +1304,19 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             const d = data as Record<string, unknown>
             if (event === 'meta') {
               box.mode = String(d.mode || '')
+              if (Array.isArray(d.think)) {
+                box.think = d.think.map((step) => String(step))
+              }
               if (box.mode === 'help') {
                 replace(
                   loadingId,
                   <div>
                     <span className="stream-cursor">▍</span>
+                    <ThinkBlock think={box.think} live />
                   </div>,
                 )
+              } else {
+                showLiveThink('운영 요청을 해석하는 중입니다…')
               }
             } else if (event === 'token') {
               const piece = String(d.text || '')
@@ -1262,6 +1326,9 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             } else if (event === 'result' || event === 'done') {
               if (d.result && typeof d.result === 'object') {
                 box.result = d.result as OperatorChatResult
+                if (Array.isArray(box.result.think)) {
+                  box.think = box.result.think
+                }
               }
             }
           },
@@ -1283,18 +1350,17 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             await typewriterInto(
               loadingId,
               msg,
-              <ThinkBlock think={r.think} trace={r.trace} />,
+              <ThinkBlock think={r.think} trace={r.trace} live />,
               32,
             )
-          } else {
-            replace(
-              loadingId,
-              <div>
-                <ChatMarkdown text={msg} />
-                <ThinkBlock think={r.think} trace={r.trace} />
-              </div>,
-            )
           }
+          replace(
+            loadingId,
+            <div>
+              <ChatMarkdown text={msg} />
+              <ThinkBlock think={r.think} trace={r.trace} />
+            </div>,
+          )
           return
         }
         pushHistory('assistant', streamed)

@@ -1232,6 +1232,21 @@ td, th { padding: 9px 8px; border-bottom: 1px solid var(--line); text-align: lef
   align-items: baseline;
 }
 .agent-think summary::-webkit-details-marker { display: none; }
+.agent-think-caret {
+  display: inline-block;
+  width: 0.9em;
+  color: var(--muted);
+  font-weight: 600;
+}
+.agent-think-live {
+  font-weight: 600;
+  font-size: 11px;
+  color: #b7791f;
+}
+.agent-think.live {
+  border-style: solid;
+  border-color: rgba(217, 147, 13, 0.35);
+}
 .agent-think-summary {
   font-weight: 500;
   color: var(--muted);
