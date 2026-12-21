@@ -536,7 +536,7 @@ function AgentApprovalCard({
       <br />
       {state === 'pending' ? (
         <>
-          <span style={{ color: '#6f6a63', fontSize: 13 }}>
+          <span className="agent-muted">
             이 내용만 승인해 주시면 한판 즐겨봐에 반영할게요.
           </span>
           {error ? (
@@ -572,7 +572,7 @@ function AgentApprovalCard({
           </div>
         </>
       ) : (
-        <span style={{ color: '#6f6a63', fontSize: 13 }}>
+        <span className="agent-muted">
           {state === 'approved'
             ? '승인된 카드입니다. 변경이 반영되었습니다.'
             : '반려된 카드입니다. 변경이 반영되지 않았습니다.'}
@@ -881,7 +881,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         {c.reply_draft || ''}
         <br />
         <br />
-        <span style={{ color: '#6f6a63', fontSize: 13 }}>
+        <span className="agent-muted">
           {reasons.map((r) => (
             <div key={r}>{r}</div>
           ))}
@@ -930,7 +930,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             </button>
           </div>
         ) : (
-          <div style={{ marginTop: 10, color: '#6f6a63', fontSize: 13 }}>
+          <div className="agent-muted" style={{ marginTop: 10 }}>
             {state === 'approved' ? '승인된 카드입니다.' : '반려된 카드입니다.'}
           </div>
         )}
