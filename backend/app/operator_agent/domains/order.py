@@ -44,7 +44,7 @@ def read_one(
         return ask(
             intent,
             DOMAIN,
-            "주문 ID를 알려 주세요. 예: 주문번호 abc-123 조회",
+            "어떤 주문인지 번호를 알려 주시겠어요?",
             ["order_id"],
             slots,
         )

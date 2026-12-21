@@ -168,44 +168,52 @@ def ok_list(intent, domain, label, rows, cols, filters, meta, think):
             think.append(f"filters: {filters}")
         think.append(f"columns: {', '.join(cols)}")
         think.append(f"결과 {len(rows)}건")
+    status_labels = {
+        "open": "대기",
+        "answered": "답변완료",
+        "paid": "결제완료",
+        "shipped": "배송중",
+        "delivered": "배송완료",
+    }
     filt_bits = []
     if filters.get("q"):
-        filt_bits.append(f"검색 '{filters['q']}'")
+        filt_bits.append(f"'{filters['q']}'")
     if filters.get("status"):
-        filt_bits.append(f"상태={filters['status']}")
+        status = str(filters["status"])
+        filt_bits.append(status_labels.get(status, status))
     if filters.get("order_id"):
-        filt_bits.append(f"주문={filters['order_id']}")
+        filt_bits.append("해당 주문")
     if filters.get("inquiry_id"):
-        filt_bits.append(f"문의={filters['inquiry_id']}")
+        filt_bits.append("해당 문의")
     if filters.get("email"):
-        filt_bits.append(f"이메일={filters['email']}")
+        filt_bits.append(f"이메일 {filters['email']}")
     if filters.get("grade"):
-        filt_bits.append(f"등급={filters['grade']}")
+        filt_bits.append(f"{filters['grade']} 등급")
     if filters.get("min_point"):
-        filt_bits.append(f"포인트≥{filters['min_point']}")
+        filt_bits.append(f"포인트 {filters['min_point']} 이상")
     if filters.get("max_point"):
-        filt_bits.append(f"포인트≤{filters['max_point']}")
+        filt_bits.append(f"포인트 {filters['max_point']} 이하")
     if filters.get("point_lt"):
-        filt_bits.append(f"포인트<{filters['point_lt']}")
+        filt_bits.append(f"포인트 {filters['point_lt']} 미만")
     if filters.get("point_gt"):
-        filt_bits.append(f"포인트>{filters['point_gt']}")
+        filt_bits.append(f"포인트 {filters['point_gt']} 초과")
     if filters.get("min_total"):
-        filt_bits.append(f"금액≥{filters['min_total']}")
+        filt_bits.append(f"{int(filters['min_total']):,}원 이상")
     if filters.get("max_total"):
-        filt_bits.append(f"금액≤{filters['max_total']}")
+        filt_bits.append(f"{int(filters['max_total']):,}원 이하")
     if filters.get("tracking_no"):
-        filt_bits.append(f"운송장={filters['tracking_no']}")
+        filt_bits.append(f"운송장 {filters['tracking_no']}")
     if filters.get("customer_ref"):
-        filt_bits.append(f"고객={filters['customer_ref']}")
+        filt_bits.append(f"{filters['customer_ref']}")
     if "has_answer" in filters and filters.get("has_answer") is not None:
-        filt_bits.append("답글있음" if filters.get("has_answer") else "답글없음")
-    head = " · ".join(filt_bits)
+        filt_bits.append("답글 있는" if filters.get("has_answer") else "답글 없는")
+    head = " ".join(filt_bits)
     if intent.startswith("get_"):
-        msg = f"{label} 1건을 가져왔습니다." if rows else f"{label}을(를) 찾지 못했습니다."
+        msg = f"{label} 하나 확인했어요." if rows else "요청하신 내용은 찾지 못했어요."
     elif head:
-        msg = f"{head} 조건으로 {label} {len(rows)}건을 가져왔습니다."
+        msg = f"{head} {label} {len(rows)}건 확인했어요."
     else:
-        msg = f"{label} {len(rows)}건을 가져왔습니다."
+        msg = f"{label} {len(rows)}건 확인했어요."
     return {
         "ok": True,
         "mode": "read",
@@ -233,6 +241,6 @@ def fail(intent: str, err, think=None):
         "ok": False,
         "mode": "ask",
         "intent": intent,
-        "message": f"{intent} 조회에 실패했습니다: {err}",
+        "message": "목록을 불러오지 못했어요. 잠시 후 다시 말씀해 주시겠어요?",
         "pending": None,
     }

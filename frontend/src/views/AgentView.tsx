@@ -537,7 +537,7 @@ function AgentApprovalCard({
       {state === 'pending' ? (
         <>
           <span style={{ color: '#6f6a63', fontSize: 13 }}>
-            위 변경만 승인하면 한판 즐겨봐에 반영됩니다.
+            이 내용만 승인해 주시면 한판 즐겨봐에 반영할게요.
           </span>
           {error ? (
             <div className="agent-diff-warn" style={{ marginTop: 8 }}>
@@ -608,11 +608,8 @@ function ThinkBlock({
         </span>
         think
         {live ? <span className="agent-think-live">진행 중</span> : null}
-        {trace ? (
-          <span className="agent-think-summary">
-            {trace.branch} · {trace.intent} · {trace.source}
-            {trace.decision ? ` → ${trace.decision}` : ''}
-          </span>
+        {trace?.decision ? (
+          <span className="agent-think-summary">{trace.decision}</span>
         ) : null}
       </summary>
       <ol>
@@ -656,7 +653,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   function openInquiryReply(row: Record<string, unknown>, presetAnswer = '') {
     const id = row.id != null ? String(row.id).trim() : ''
     if (!id) {
-      add('문의 ID를 찾지 못했습니다.')
+      add('문의 번호를 찾지 못했어요.')
       return
     }
     const inquiry = inquiryContextFromRow(row)
@@ -831,13 +828,13 @@ export function AgentView({ onDecide, onRefresh }: Props) {
           'right',
         )
       }
-      const loadingId = add('가져오는 중입니다…', 'left', true)
+      const loadingId = add('목록을 가져오고 있어요…', 'left', true)
       const cards = await api<InboxCard[]>(`/inbox?risk=${risk}`)
       queueRef.current = cards.filter(
         (c) => risk === 'red' || c.status === 'awaiting_approval',
       )
       if (!queueRef.current.length) {
-        replace(loadingId, '처리할 건이 없습니다.')
+        replace(loadingId, '처리할 건이 없어요.')
         return
       }
       replace(
@@ -853,7 +850,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   function showNext(risk: 'yellow' | 'red') {
     const c = queueRef.current.shift()
     if (!c) {
-      add('모두 처리했습니다.')
+      add('모두 처리했어요.')
       onRefresh()
       return
     }
@@ -908,7 +905,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
             <button
               onClick={async () => {
                 await onDecide(c.plan_id, 'edit')
-                add('수정 요청으로 기록했습니다.')
+                add('수정 요청으로 남겨 두었어요.')
                 showNext(risk)
               }}
             >
@@ -1030,7 +1027,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
   async function submitWriteDraftCard() {
     if (!writeDraft || busy) return
     if (!draftReady(writeDraft)) {
-      add('필수 항목을 모두 입력해 주세요.')
+      add('필수 항목을 모두 채워 주세요.')
       return
     }
     const args = draftArgsFromValues(writeDraft.intent, writeDraft.values)
@@ -1059,7 +1056,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       )
       onRefresh()
     } catch (err) {
-      add(err instanceof Error ? err.message : '초안 생성에 실패했습니다.')
+      add(err instanceof Error ? err.message : '초안을 만들지 못했어요.')
     } finally {
       setBusy(false)
       focusComposer()
@@ -1219,7 +1216,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       pushHistory('assistant', r.message)
       replace(loadingId, <ChatMarkdown text={r.message} />)
     } else {
-      replace(loadingId, '요청을 처리하지 못했습니다.')
+      replace(loadingId, '요청을 처리하지 못했어요. 다시 말씀해 주시겠어요?')
     }
   }
 
@@ -1244,7 +1241,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
     }
 
     setBusy(true)
-    const loadingId = add('운영 요청을 해석하는 중입니다…', 'left', true)
+    const loadingId = add('요청을 확인하고 있어요…', 'left', true)
     let streamed = ''
     let displayed = ''
     const tokenQueue: string[] = []
@@ -1316,7 +1313,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
                   </div>,
                 )
               } else {
-                showLiveThink('운영 요청을 해석하는 중입니다…')
+                showLiveThink('요청을 확인하고 있어요…')
               }
             } else if (event === 'token') {
               const piece = String(d.text || '')
@@ -1367,7 +1364,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
         if (streamed) {
           await typewriterInto(loadingId, streamed, undefined, 32)
         } else {
-          replace(loadingId, '안내를 가져오지 못했습니다.')
+          replace(loadingId, '안내를 가져오지 못했어요. 다시 말씀해 주시겠어요?')
         }
         return
       }
@@ -1380,7 +1377,7 @@ export function AgentView({ onDecide, onRefresh }: Props) {
       if (streamed) {
         await typewriterInto(loadingId, streamed, undefined, 32)
       } else {
-        replace(loadingId, '요청을 처리하지 못했습니다.')
+        replace(loadingId, '요청을 처리하지 못했어요. 다시 말씀해 주시겠어요?')
       }
     } catch (err) {
       replace(

@@ -133,14 +133,16 @@ SYSTEM = (
 )
 
 HELP_SYSTEM = (
-    "너는 Stamp Desk 운영 도우미다. 아래 플레이북 근거만으로 한국어로 짧게 설명한다.\n"
-    "플레이북에 필수·선택 정보가 있으면 그 목록을 답한다.\n"
+    "너는 쇼핑몰 운영을 돕는 비서다. 아래 안내만 근거로, 운영자가 편하게 들을 수 있는 말로 짧게 답한다.\n"
+    "말투: ~요/~예요/~드릴게요처럼 자연스럽게. 시스템 안내문·명령조는 피한다.\n"
+    "개발 용어는 쓰지 마라. 예: 어댑터, SQL, 슬롯, intent, API, DB, R, CRUD, 컬럼, 필터.\n"
+    "질문이 필요한 정보를 물을 때만 필수·선택 목록을 답한다. 할 수 있는 일·방법을 물을 때는 그 목록을 억지로 붙이지 마라.\n"
     "형식(중요): 마크다운을 쓰지 마라. **, *, `, # 금지. "
     "목록은 반드시 줄바꿈 후 '- ' 로만 쓰고, 한 줄에 여러 '- '를 이어 붙이지 마라.\n"
-    "금지: '플레이북에 없다', '명시되어 있지 않다', '안내할 수 없다'처럼 거절하기, "
+    "금지: '안내에 없다', '명시되어 있지 않다', '안내할 수 없다'처럼 거절하기, "
     "등록/수정 실행, 승인 카드 생성, '지금 등록할까요?' 같은 실행 제안, "
-    "플레이북에 없는 새 절차 창작, raw SQL 실행 주장.\n"
-    "가능하면 플레이북에 있는 예시 문장 1개를 따옴표로 포함한다."
+    "안내에 없는 새 절차 창작, SQL 실행 주장.\n"
+    "가능하면 안내에 있는 예시 문장 1개를 따옴표로 포함한다."
 )
 
 # R 전용: intent 확정 후 LLM이 filters/columns 스펙을 채움 (SQL은 참고용)
@@ -251,7 +253,7 @@ ACT_HINT_RE = re.compile(
     r"재고\s*알려|원으로|개로\s*등록)"
 )
 HELP_REFUSAL_RE = re.compile(
-    r"(명시되어\s*있지\s*않|플레이북에는.{0,24}없|안내할\s*수\s*없|"
+    r"(명시되어\s*있지\s*않|플레이북에는.{0,24}없|안내에.{0,16}없|안내할\s*수\s*없|"
     r"근거에\s*따라.{0,20}없|구체적인\s*정보\s*목록.{0,12}없)"
 )
 
@@ -582,8 +584,8 @@ _SLOT_LABELS = {
     "stock": "재고 수량",
     "delta": "증감 수량",
     "update_fields": "수정 내용(가격·설명·이름 등)",
-    "order_id": "주문 ID",
-    "inquiry_id": "문의 ID",
+    "order_id": "어떤 주문인지",
+    "inquiry_id": "어떤 문의인지",
     "status": "상태",
     "answer": "답변 내용",
 }
@@ -864,8 +866,6 @@ def _draft_ask_message(intent: str, args: dict, missing: list) -> str:
         known.append(f"재고 {slots['stock']}개")
     if slots.get("delta"):
         known.append(f"증감 {slots['delta']}")
-    if slots.get("inquiry_id"):
-        known.append(f"문의 {slots['inquiry_id'][:8]}…")
     if slots.get("answer"):
         known.append("답글 본문")
     head = f"{', '.join(known)}까지 반영했어요. " if known else ""
@@ -873,24 +873,24 @@ def _draft_ask_message(intent: str, args: dict, missing: list) -> str:
         if missing:
             miss_labels = [_SLOT_LABELS.get(m, m) for m in missing]
             return (
-                f"{head}문의 답글 초안을 오른쪽 카드에 열었습니다. "
-                f"아직 필요한 항목: {', '.join(miss_labels)}. "
-                "카드에서 확인·보완한 뒤 답변달기를 눌러 주세요."
+                f"{head}문의 답글 초안을 오른쪽 카드에 열어 두었어요. "
+                f"아직 {', '.join(miss_labels)}를 알려 주시면 돼요. "
+                "카드에서 확인하신 뒤 답변달기를 눌러 주세요."
             )
         return (
-            f"{head}문의 답글 초안을 오른쪽 카드에 열었습니다. "
-            "내용을 확인한 뒤 답변달기를 누르면 승인 카드가 열립니다."
+            f"{head}문의 답글 초안을 오른쪽 카드에 열어 두었어요. "
+            "내용을 확인하신 뒤 답변달기를 누르면 승인 카드를 올려 드릴게요."
         )
     if missing:
         miss_labels = [_SLOT_LABELS.get(m, m) for m in missing]
         return (
-            f"{head}{title} 초안을 오른쪽 카드에 열었습니다. "
-            f"아직 필요한 항목: {', '.join(miss_labels)}. "
-            "카드에서 확인·보완한 뒤 생성해 주세요."
+            f"{head}{title} 초안을 오른쪽 카드에 열어 두었어요. "
+            f"아직 {', '.join(miss_labels)}를 알려 주시면 돼요. "
+            "카드에서 채워 주신 뒤 생성해 주세요."
         )
     return (
-        f"{head}{title} 초안을 오른쪽 카드에 열었습니다. "
-        "내용을 확인한 뒤 생성해 주세요."
+        f"{head}{title} 초안을 오른쪽 카드에 열어 두었어요. "
+        "내용을 확인하신 뒤 생성해 주세요."
     )
 
 
@@ -905,28 +905,28 @@ def _example_for_missing(intent: str, missing: list) -> str:
             parts.append("42000원")
         if "stock" in miss:
             parts.append("재고 10개")
-        return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
+        return f"예: {' '.join(parts)}" if parts else "이어서 말씀해 주세요."
     if intent == "adjust_stock":
         parts = []
         if "name" in miss:
             parts.append("캐스캐디아")
         if "delta" in miss:
             parts.append("재고 +5")
-        return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
+        return f"예: {' '.join(parts)}" if parts else "이어서 말씀해 주세요."
     if intent == "update_product":
         parts = []
         if "name" in miss:
             parts.append("아크 노바")
         if "update_fields" in miss:
             parts.append("가격 79000원으로")
-        return f"예: {' '.join(parts)}" if parts else "이어서 알려주세요."
+        return f"예: {' '.join(parts)}" if parts else "이어서 말씀해 주세요."
     if intent == "hide_product":
-        return "예: 아크 노바 비공개로 해줘" if "name" in miss else "이어서 알려주세요."
+        return "예: 아크 노바 비공개로 해줘" if "name" in miss else "이어서 말씀해 주세요."
     if intent == "delete_product":
-        return "예: 아크 노바 삭제해줘" if "name" in miss else "이어서 알려주세요."
+        return "예: 아크 노바 삭제해줘" if "name" in miss else "이어서 말씀해 주세요."
     if intent == "check_stock":
-        return "예: 브라스 재고 있어?" if "name" in miss else "이어서 알려주세요."
-    return "이어서 알려주세요."
+        return "예: 브라스 재고 있어?" if "name" in miss else "이어서 말씀해 주세요."
+    return "이어서 말씀해 주세요."
 
 
 def _clarify(intent: str, text: str, args: Optional[dict] = None) -> str:
@@ -950,15 +950,15 @@ def _clarify(intent: str, text: str, args: Optional[dict] = None) -> str:
         head = f"{', '.join(known)}까지 확인했어요. " if known else ""
         need = ", ".join(miss_labels)
         return (
-            f"{head}아직 필요한 정보: {need}. "
+            f"{head}아직 {need}를 알려 주시면 돼요. "
             f"{_example_for_missing(intent, missing)}"
         )
 
     if len(text.strip()) <= 4:
-        return "무엇을 도와드릴까요? 상품 리스트, 재고 현황, 등록, 재고 조정 등을 말씀해 주세요."
+        return "무엇을 도와드릴까요? 상품 목록, 재고, 등록, 재고 조정처럼 편하게 말씀해 주세요."
     return (
-        "쇼핑몰 운영으로 이해했어요. 예: '상품 리스트 가져와', "
-        "'윙스팬 55000원 재고 10개로 등록해줘', '캐스캐디아 재고 +5'"
+        "운영 요청으로 들었어요. 예를 들면 '상품 목록 보여줘', "
+        "'윙스팬 55000원 재고 10개로 등록해줘', '캐스캐디아 재고 +5'처럼 말씀해 주시면 바로 도와드릴게요."
     )
 
 
@@ -1034,6 +1034,51 @@ def _filter_summary(filters: Optional[dict] = None) -> str:
     if "category" in f:
         parts.append(f"카테고리 {f['category']}")
     return " · ".join(parts)
+
+
+_PRODUCT_COL_LABELS = {
+    "name": "상품명",
+    "price": "가격",
+    "stock": "재고",
+    "category": "카테고리",
+    "visible": "공개 여부",
+}
+
+
+def _filter_summary_human(filters: Optional[dict] = None) -> str:
+    f = adapter.normalize_filters(filters) if filters else {}
+    if not f and filters:
+        f = _list_filters_from_slots(filters)
+        f = {**f, **adapter.normalize_filters({
+            k: filters.get(k) for k in ("name_eq", "name_like") if filters.get(k)
+        })}
+    parts = []
+    if f.get("name_eq"):
+        parts.append(f"'{f['name_eq']}'")
+    if f.get("name_like"):
+        parts.append(f"이름에 '{f['name_like']}'가 들어간")
+    if f.get("visible") == 0:
+        parts.append("비공개")
+    elif f.get("visible") == 1:
+        parts.append("공개")
+    elif f.get("visible") == -1:
+        parts.append("전체")
+    if "min_price" in f:
+        parts.append(f"{f['min_price']:,}원 이상")
+    # LLM이 미지정을 아주 큰 상한으로 채우는 경우가 있어, 실제 조건만 말한다
+    if "max_price" in f and int(f["max_price"]) < 100_000_000:
+        parts.append(f"{f['max_price']:,}원 이하")
+    if "min_stock" in f:
+        parts.append(f"재고 {f['min_stock']}개 이상")
+    if "max_stock" in f and int(f["max_stock"]) < 100_000:
+        parts.append(f"재고 {f['max_stock']}개 이하")
+    if "stock_lt" in f:
+        parts.append(f"재고 {f['stock_lt']}개 미만")
+    if "stock_gt" in f:
+        parts.append(f"재고 {f['stock_gt']}개 초과")
+    if "category" in f:
+        parts.append(f"{f['category']} 카테고리")
+    return " ".join(parts)
 
 
 def _normalize_read_spec(out: Optional[dict], intent: str, slots: Optional[dict], name: str = "") -> dict:
@@ -1238,14 +1283,14 @@ def _do_read(
                 "ok": False,
                 "mode": "ask",
                 "intent": intent,
-                "message": f"'{name}' 상품을 찾지 못했습니다. 상품명을 확인해 주세요.",
+                "message": f"'{name}' 상품은 찾지 못했어요. 상품명을 한 번만 다시 알려 주시겠어요?",
                 "trace": {"branch": "agent-ask", "intent": intent, "source": src},
             }
         stock = hit.get("stock")
         price = hit.get("price")
-        msg = f"{hit.get('name', name)} 재고는 {stock}개입니다."
+        msg = f"{hit.get('name', name)} 재고는 {stock}개예요."
         if price is not None:
-            msg += f" 가격 {int(price):,}원."
+            msg += f" 가격은 {int(price):,}원이에요."
         return {
             "ok": True,
             "mode": "read",
@@ -1265,8 +1310,8 @@ def _do_read(
         low = [p for p in products if int(p.get("stock") or 0) <= 5] if any("stock" in p for p in products) else []
         out = [p for p in products if int(p.get("stock") or 0) == 0] if any("stock" in p for p in products) else []
         msg = (
-            f"재고 현황입니다. 전체 {len(products)}개 · "
-            f"부족 {len(low)}개 · 품절 {len(out)}개."
+            f"재고 현황 확인했어요. 전체 {len(products)}개 중에 "
+            f"부족한 상품이 {len(low)}개, 품절이 {len(out)}개예요."
         )
         return {
             "ok": True,
@@ -1283,15 +1328,19 @@ def _do_read(
             "trace": {"branch": "agent-read", "intent": intent, "source": src},
         }
 
-    filt = _filter_summary(filters)
-    col_label = ", ".join(c for c in display_cols if c != "id")
+    filt = _filter_summary_human(filters)
+    shown = [
+        _PRODUCT_COL_LABELS[c]
+        for c in display_cols
+        if c in _PRODUCT_COL_LABELS
+    ]
     if filt:
-        msg = f"{filt} 조건으로 상품 {len(products)}개를 가져왔습니다."
+        msg = f"{filt} 상품 {len(products)}개 확인했어요."
     else:
-        msg = f"상품 {len(products)}개를 가져왔습니다."
+        msg = f"상품 {len(products)}개 확인했어요."
     default_view = {"name", "price", "stock", "category", "visible"}
-    if col_label and set(display_cols) - {"id"} != default_view:
-        msg += f" (표시: {col_label})"
+    if shown and set(display_cols) - {"id"} != default_view:
+        msg += f" {', '.join(shown)}만 보여 드릴게요."
     return {
         "ok": True,
         "mode": "read",
@@ -1321,7 +1370,7 @@ def _do_domain_read(
             "ok": False,
             "mode": "ask",
             "intent": intent,
-            "message": "지원하지 않는 조회입니다.",
+            "message": "그 조회는 제가 바로 도와드리기 어려워요. 상품·회원·주문·문의 중에서 다시 말씀해 주세요.",
         }
     return handler(intent, slots=slots, think=think, text=text)
 
@@ -1394,19 +1443,19 @@ def _similar_product_names(query: str, products, limit: int = 3) -> list:
 def _suggest_message(lookup: str, candidates: list) -> str:
     if not candidates:
         return (
-            f"'{lookup}' 상품을 찾지 못해 변경안을 만들지 않았습니다. "
-            "상품명을 확인해 다시 요청해 주세요."
+            f"'{lookup}' 상품은 찾지 못해서 변경안을 만들지 못했어요. "
+            "상품명을 확인해서 다시 말씀해 주시겠어요?"
         )
     if len(candidates) == 1:
         return (
-            f"'{lookup}' 상품을 찾지 못했습니다. "
-            f"'{candidates[0]}' 맞나요? (맞아요 / 아니요)"
+            f"'{lookup}' 상품은 찾지 못했어요. "
+            f"혹시 '{candidates[0]}' 말씀이실까요?"
         )
     lines = "\n".join(f"- {i}. {n}" for i, n in enumerate(candidates, 1))
     return (
-        f"'{lookup}' 상품을 찾지 못했습니다. 아래 중 어느 상품인가요?\n"
+        f"'{lookup}' 상품은 찾지 못했어요. 아래 중에 어떤 상품일까요?\n"
         f"{lines}\n"
-        "번호나 상품명으로 답해 주세요."
+        "번호나 상품명으로 말씀해 주세요."
     )
 
 
@@ -1481,8 +1530,19 @@ def _build_changes(db, intent: str, args: dict):
 
     if intent == "update_inquiry_status":
         add("status", "상태", None, args.get("status"))
+        iid = (args.get("inquiry_id") or "").strip()
+        subject = "문의"
+        if iid:
+            try:
+                row, _meta = adapter.get_inquiry(iid)
+                who = (row or {}).get("customer_ref") or ""
+                title = (row or {}).get("title") or ""
+                if who or title:
+                    subject = f"{who} · {title}".strip(" ·")
+            except adapter.AdapterError:
+                pass
         return {
-            "product": args.get("inquiry_id") or "문의",
+            "product": subject,
             "action": "문의 상태 변경",
             "changes": changes,
         }
@@ -1507,7 +1567,7 @@ def _build_changes(db, intent: str, args: dict):
             "product": lookup,
             "action": intent,
             "changes": [],
-            "warning": f"기존 상품 '{lookup}'을(를) 찾지 못했습니다. 승인 시 어댑터에서 실패할 수 있습니다.",
+            "warning": f"'{lookup}' 상품은 목록에서 찾지 못했어요.",
         }
 
     if intent == "update_product":
@@ -2034,7 +2094,15 @@ def _merge_slots(base: dict, incoming: dict) -> dict:
 def _should_continue_pending(pending_intent: str, new_intent: str, out: dict,
                              pending: Optional[dict] = None) -> bool:
     """슬롯만 채우는 후속 발화는 이전 write 인텐트를 유지."""
-    if new_intent in ("list_products", "inventory"):
+    if new_intent in (
+        "list_products",
+        "inventory",
+        "list_members",
+        "list_orders",
+        "get_order",
+        "list_inquiries",
+        "get_inquiry",
+    ):
         return False
     # Open write-draft: keep intent unless user clearly starts a different write with a name
     if isinstance(pending, dict) and pending.get("draft") and pending_intent in WRITE_INTENTS:
@@ -2448,12 +2516,12 @@ def _help_fallback_message(topic: str) -> str:
     """Deterministic short answer from playbook when LLM text fails."""
     if topic == "register_product":
         return (
-            "새 상품을 추가·등록할 때 필요한 정보는 다음과 같습니다.\n"
-            "- 필수: 상품명(이름), 가격, 재고\n"
-            "- 선택: 카테고리(가족·전략·협력·모험·경영), 설명, 이미지(사진)\n"
+            "새 상품을 등록하실 때 필요한 정보는 이렇습니다.\n"
+            "- 필수: 상품명, 가격, 재고\n"
+            "- 선택: 카테고리(가족·전략·협력·모험·경영), 설명, 사진\n"
             "예: \"윙스팬 55000원 재고 10개로 등록해줘\". "
-            "필수값이 빠지면 되묻고, 충분하면 승인 카드가 뜹니다. "
-            "승인해야 샵에 반영됩니다."
+            "빠진 값이 있으면 제가 다시 여쭤보고, 충분하면 승인 카드를 올려 드려요. "
+            "승인해 주셔야 쇼핑몰에 반영돼요."
         )
     body = help_playbook.section_for(topic)
     lines = []
@@ -2465,7 +2533,7 @@ def _help_fallback_message(topic: str) -> str:
         if len(" ".join(lines)) > 280:
             break
     msg = " ".join(lines)[:400]
-    return msg or "Stamp Desk 운영 도우미입니다. 등록·수정·조회 방법을 물어보시면 안내합니다."
+    return msg or "운영을 도와드릴게요. 등록·수정·조회 방법을 물어보시면 안내해 드릴게요."
 
 
 def _plain_help_text(text: str) -> str:
@@ -2487,9 +2555,10 @@ def _compose_help_message(text: str, topic: str, history: List[dict], think: lis
     user = (
         _history_block(history)
         + f"질문: {text}\n\n"
-        + "플레이북 근거:\n"
+        + "안내 근거:\n"
         + playbook
-        + "\n\n위 근거의 필수·선택 정보를 빠짐없이 답하세요. "
+        + "\n\n위 근거를 비서처럼 편하게 답하세요. 필요한 정보를 묻는 질문이면 필수·선택을 빠짐없이 적으세요. "
+        "개발 용어는 쓰지 마세요. "
         "'없다/안내 불가'라고 거절하지 마세요. 마크다운 금지. 실행 제안 금지."
     )
     reply = chat_text(HELP_SYSTEM, user)
@@ -2530,7 +2599,7 @@ def _do_help(text: str, topic: str, source: str, think: list, history: Optional[
         think,
         "agent-help",
         "help",
-        f"help/{topic} — 설명만 (실행·제안 없음)",
+        "사용법만 안내해 드렸어요. 실행은 하지 않았어요.",
     )
 
 
@@ -2603,7 +2672,7 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
             think,
             "agent-ask",
             intent,
-            f"ask — {intent} 대상 상품 없음 · 후보 {len(candidates)}개",
+            "상품을 찾지 못해서 비슷한 이름을 여쭤봤어요.",
         )
 
     iid = uid()
@@ -2636,14 +2705,14 @@ def _do_write(db, text: str, intent: str, args: dict, source: str, think: list):
             "args": args,
             "plan_id": plan["id"],
             "risk_level": plan["risk_level"],
-            "message": "C/U/D 변경안입니다. 승인해야 샵 DB에 반영됩니다. 거절하면 반영되지 않습니다.",
+            "message": "변경 내용을 정리해 두었어요. 승인해 주시면 쇼핑몰에 반영하고, 반려하시면 그대로 둘게요.",
             "diff": diff,
         },
         source,
         think,
         "agent-write",
         intent,
-        f"write/{intent} → 사용자 승인 대기 (risk={plan['risk_level']})",
+        "변경 내용을 올려 두었어요. 승인해 주시면 반영할게요.",
     )
 
 
@@ -2721,7 +2790,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                     "ok": False,
                     "mode": "ask",
                     "intent": p_intent,
-                    "message": "알겠습니다. 정확한 상품명을 다시 알려 주세요.",
+                    "message": "알겠어요. 정확한 상품명을 다시 말씀해 주세요.",
                     "draft": draft,
                     "pending": pending_keep,
                 },
@@ -2729,7 +2798,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 think,
                 "agent-ask",
                 p_intent or "unknown",
-                "ask — 이름 후보 거부",
+                "상품명을 다시 여쭤봤어요.",
             )
         if choice:
             think.append(f"이름 후보 확정: {choice} → 초안 카드 유지")
@@ -2746,7 +2815,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 think,
                 "agent-ask",
                 p_intent or "unknown",
-                f"ask — 이름 확정 · 초안 ({', '.join(missing) or '확인'})",
+                "상품명을 확인했고, 초안 카드를 맞춰 두었어요.",
             )
         # Unclear reply with open candidates → re-prompt, keep pending
         cands = (pending.get("suggest") or {}).get("candidates") or []
@@ -2774,7 +2843,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 think,
                 "agent-ask",
                 p_intent or "unknown",
-                "ask — 이름 후보 재확인",
+                "어떤 상품인지 한 번 더 여쭤봤어요.",
             )
 
     if pending and isinstance(pending, dict) and pending.get("intent"):
@@ -2790,7 +2859,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 source = f"pending+{source}"
                 if pending.get("draft") and p_intent in WRITE_INTENTS:
                     active_draft = True
-            elif intent in ("list_products", "inventory"):
+            elif intent in READ_INTENTS:
                 think.append("조회 요청 → 이전 pending 폐기")
             elif intent in WRITE_INTENTS and intent != p_intent:
                 think.append(f"새 쓰기 인텐트 {intent} → pending 교체")
@@ -2805,7 +2874,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                     think,
                     "agent-ask",
                     intent,
-                    f"ask — {intent} 슬롯/조회",
+                    "조회에 필요한 내용을 다시 여쭤봤어요.",
                 )
             result["pending"] = None
             return _with_meta(
@@ -2814,7 +2883,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 think,
                 "agent-read",
                 intent,
-                f"read/{intent} — {result.get('domain')} 즉시 응답",
+                "조회해서 바로 알려 드렸어요.",
             )
         if intent == "check_stock":
             name = (out.get("name") or "").strip()
@@ -2827,7 +2896,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                     think,
                     "agent-ask",
                     intent,
-                    "ask — check_stock에 상품명 필요",
+                    "재고를 보려면 상품명이 필요해서 여쭤봤어요.",
                 )
             result = _do_read(db, intent, name, think=think, text=text)
             cat = result.get("catalog_source") or "db"
@@ -2839,9 +2908,9 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 result.get("trace", {}).get("branch", "agent-read"),
                 intent,
                 (
-                    f"read/check_stock — {cat} 즉시 응답"
+                    "재고를 확인해서 바로 알려 드렸어요."
                     if result.get("ok")
-                    else "ask — 상품 미발견"
+                    else "그 상품을 찾지 못해서 다시 여쭤봤어요."
                 ),
             )
         filt = _filter_summary(out)
@@ -2856,7 +2925,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
             think,
             "agent-read",
             intent,
-            f"read/{intent} — {cat}에서 승인 없이 즉시 응답",
+            "조회해서 바로 알려 드렸어요.",
         )
 
     if intent in WRITE_INTENTS:
@@ -2874,7 +2943,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 lines = []
                 for r in cand_rows[:5]:
                     lines.append(
-                        f"- {r.get('id')}: {r.get('customer_ref') or '?'} · "
+                        f"- {r.get('customer_ref') or '고객'} · "
                         f"{r.get('title') or '(제목 없음)'}"
                     )
                 miss = ["inquiry_id"] + (
@@ -2892,8 +2961,8 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                         "mode": "ask",
                         "intent": intent,
                         "message": (
-                            "같은 조건의 미답변 문의가 여러 건입니다. "
-                            "목록에서 답변 달기를 누르거나 문의 ID를 알려 주세요.\n"
+                            "같은 조건의 미답변 문의가 여러 건 있어요. "
+                            "목록에서 답변 달기를 누르시거나 문의 번호를 알려 주세요.\n"
                             + "\n".join(lines)
                         ),
                         "rows": cand_rows,
@@ -2906,7 +2975,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                     think,
                     "agent-ask",
                     intent,
-                    "ask — answer_inquiry 대상 문의 선택",
+                    "답할 문의를 골라 달라고 여쭤봤어요.",
                 )
             # 채팅으로는 승인안을 바로 만들지 않고, 오른쪽 문의 카드 → 답변달기만 허용
             args = _write_args(intent, out, image_url)
@@ -2927,9 +2996,9 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 "agent-ask",
                 intent,
                 (
-                    f"ask — answer_inquiry 슬롯 부족 ({', '.join(missing)})"
+                    "문의 답글에 필요한 내용을 여쭤봤어요."
                     if missing
-                    else "ask — answer_inquiry 초안 카드"
+                    else "문의 답글 초안을 오른쪽 카드에 열어 두었어요."
                 ),
             )
         args = _write_args(intent, out, image_url)
@@ -2948,9 +3017,9 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
                 "agent-ask",
                 intent,
                 (
-                    f"ask — {intent} 슬롯 부족 ({', '.join(missing)})"
+                    "필요한 내용을 여쭤보고 초안 카드를 열어 두었어요."
                     if missing
-                    else f"ask — {intent} 초안 동기화"
+                    else "말씀하신 내용을 오른쪽 초안 카드에 반영해 두었어요."
                 ),
             )
         if intent == "register_product" and "stock" not in args:
@@ -2973,7 +3042,7 @@ def _dispatch_act(db, text, image_url, pending, intent, out, source, think):
         think,
         "agent-ask",
         "unknown",
-        "ask — 운영 인텐트 불명",
+        "무엇을 도와드릴지 다시 여쭤봤어요.",
     )
 
 
@@ -3045,7 +3114,7 @@ def stream_events(db, text: str, image_url: str = "", pending: Optional[dict] = 
             think,
             "agent-help",
             "help",
-            f"help/{topic} — 설명만 (실행·제안 없음)",
+            "사용법만 안내해 드렸어요. 실행은 하지 않았어요.",
         )
         yield {"event": "done", "result": result}
         return

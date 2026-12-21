@@ -381,7 +381,7 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["intent"], "list_members")
         call_filters = mock_list.call_args.args[0] if mock_list.call_args.args else {}
         self.assertEqual((call_filters or {}).get("grade"), "VIP")
-        self.assertIn("등급=VIP", r.get("message", ""))
+        self.assertIn("VIP 등급", r.get("message", ""))
 
     def test_list_members_min_point_filter(self):
         sample = [
@@ -497,6 +497,7 @@ class OperatorAgentTest(unittest.TestCase):
         self.assertEqual(r["intent"], "list_inquiries")
         self.assertEqual(r.get("domain"), "inquiry")
         self.assertEqual(len(r.get("rows") or []), 1)
+        self.assertNotIn("i1", r.get("message") or "")
         self.assertEqual(
             r.get("columns"),
             ["id", "customer_ref", "title", "status", "body", "answer", "created_at"],
@@ -570,6 +571,39 @@ class OperatorAgentTest(unittest.TestCase):
         inq = r["draft"].get("inquiry") or {}
         self.assertEqual(inq.get("title"), "신작 입고")
         self.assertEqual(inq.get("customer_ref"), "정도윤")
+        self.assertNotIn("inq-open-1", r.get("message") or "")
+        self.assertNotIn("문의 ID", r.get("message") or "")
+
+    def test_inquiry_board_after_answer_draft_lists_without_id(self):
+        """답글 초안이 열려 있어도 게시판 조회는 목록으로 답하고 ID를 말하지 않는다."""
+        open_row = {
+            "id": "4a43c2da-board",
+            "status": "open",
+            "customer_ref": "정도윤",
+            "title": "신작 입고",
+            "body": "일정요",
+            "answer": None,
+            "created_at": "2026-01-01",
+        }
+        with self._offline(), patch.object(
+            operator_agent.agent.adapter,
+            "list_inquiries",
+            return_value=([open_row], {"http": "mock"}),
+        ):
+            r1 = operator_agent.handle(
+                self.db,
+                "정도윤 문의에 내일 입고 예정입니다 라고 답변해줘",
+            )
+            self.assertEqual(r1["mode"], "ask")
+            r2 = operator_agent.handle(
+                self.db,
+                "문의 게시판 보여줘",
+                pending=r1["pending"],
+            )
+        self.assertEqual(r2["mode"], "read")
+        self.assertEqual(r2["intent"], "list_inquiries")
+        self.assertNotIn("4a43c2da", r2.get("message") or "")
+        self.assertNotIn("초안", r2.get("message") or "")
 
     def test_answer_inquiry_diff_is_not_product_warning(self):
         """문의 답글 승인 카드에 상품 미발견 경고가 뜨지 않는다."""
