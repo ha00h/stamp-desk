@@ -166,10 +166,6 @@ def apply_filters_rows(rows: list, filters=None) -> list:
     return out
 
 
-# Back-compat alias
-_apply_filters_rows = apply_filters_rows
-
-
 def local_product_sql(filters=None, columns=None) -> str:
     """Local stamp_desk.db has no visible column."""
     f = normalize_filters(filters)
@@ -245,9 +241,6 @@ def resolve_product_id(args):
                 return p["id"]
         raise AdapterError(f"product not found: {name}")
     raise AdapterError("product_id or product_name required")
-
-
-_resolve_product_id = resolve_product_id
 
 
 def execute(tool, args):

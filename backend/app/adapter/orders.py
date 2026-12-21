@@ -14,7 +14,6 @@ COLUMNS = (
     "product_name",
     "product_id",
 )
-ORDER_COLUMNS = COLUMNS
 LIST_COLUMN_KEYS = COLUMNS
 DEFAULT_LIST_COLUMNS = COLUMNS
 LIST_FILTER_KEYS = ("q", "status", "order_id", "customer_ref", "tracking_no")

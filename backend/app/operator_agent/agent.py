@@ -962,10 +962,6 @@ def _clarify(intent: str, text: str, args: Optional[dict] = None) -> str:
     )
 
 
-def _product_row(p, fields=("id", "name", "price", "stock", "category")):
-    return {k: p[k] for k in fields}
-
-
 def _list_filters_from_slots(slots: Optional[dict] = None) -> dict:
     """Slots → adapter/SQL filter dict. 0 means unset except max_stock=0 (품절)."""
     slots = slots or {}
@@ -2016,10 +2012,6 @@ def _write_args(intent: str, out: dict, image_url: str):
             "status": (out.get("status") or "").strip(),
         }
     return args
-
-
-def _needs_slots(intent: str, args: dict) -> bool:
-    return bool(_missing_slot_keys(intent, args))
 
 
 def _merge_slots(base: dict, incoming: dict) -> dict:

@@ -3,7 +3,7 @@
 Usage stays `from app import adapter` / `from . import adapter`.
 Domain modules: products, members, orders, inquiries (+ common HTTP).
 """
-from .common import BASE, AdapterError, call, _call  # noqa: F401
+from .common import BASE, AdapterError, call  # noqa: F401
 from . import products, members, orders, inquiries
 
 # --- product re-exports (legacy flat API) ---
@@ -14,14 +14,10 @@ normalize_columns = products.normalize_columns
 normalize_filters = products.normalize_filters
 product_list_sql = products.product_list_sql
 product_list_path = products.product_list_path
-_apply_filters_rows = products.apply_filters_rows
 local_product_sql = products.local_product_sql
 list_products = products.list_products
-_resolve_product_id = products.resolve_product_id
 
 # --- member / order / inquiry ---
-MEMBER_COLUMNS = members.COLUMNS
-ORDER_COLUMNS = orders.COLUMNS
 INQUIRY_COLUMNS = inquiries.COLUMNS
 list_members = members.list_members
 list_orders = orders.list_orders
@@ -47,7 +43,6 @@ __all__ = [
     "BASE",
     "AdapterError",
     "call",
-    "_call",
     "products",
     "members",
     "orders",
@@ -55,8 +50,6 @@ __all__ = [
     "LIST_FILTER_KEYS",
     "LIST_COLUMN_KEYS",
     "DEFAULT_LIST_COLUMNS",
-    "MEMBER_COLUMNS",
-    "ORDER_COLUMNS",
     "INQUIRY_COLUMNS",
     "normalize_columns",
     "normalize_filters",

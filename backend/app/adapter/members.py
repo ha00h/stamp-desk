@@ -3,7 +3,6 @@ from .common import AdapterError, call, match_text, normalize_column_list, proje
 
 # 샵 실제 필드: name, email, grade, point (+ id, created_at)
 COLUMNS = ("id", "name", "email", "grade", "point")
-MEMBER_COLUMNS = COLUMNS  # back-compat
 LIST_COLUMN_KEYS = ("id", "name", "email", "grade", "point", "created_at")
 DEFAULT_LIST_COLUMNS = COLUMNS
 LIST_FILTER_KEYS = ("q", "email", "name_like", "grade")

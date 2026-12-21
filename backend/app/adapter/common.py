@@ -27,10 +27,6 @@ def call(method, path, body=None):
         raise AdapterError(f"adapter unreachable: {e}")
 
 
-# Back-compat alias used by older call sites / tests
-_call = call
-
-
 def project_rows(rows, columns):
     cols = [c for c in (columns or []) if c]
     if not cols:

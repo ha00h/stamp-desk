@@ -17,20 +17,6 @@ export type InboxCard = {
   decided_at?: string | null
 }
 
-export type Metrics = {
-  total_inquiries: number
-  by_risk: Record<string, number>
-  decisions: Record<string, number>
-  auto_rate: number
-  approval_rate: number
-  edit_rate: number
-  escalation_rate: number
-  guardrail_block_rate: number
-  avg_latency_ms: number
-  by_model: Record<string, number>
-  by_category: Record<string, number>
-}
-
 export type Product = {
   id: string
   name: string
@@ -104,15 +90,6 @@ export type OperatorDraft = {
   missing: string[]
   fields: DraftField[]
   inquiry?: InquiryDraftContext | null
-}
-
-export type OperatorRequestBody = {
-  name: string
-  price: number
-  stock: number
-  category?: string
-  description?: string
-  channel?: string
 }
 
 export type OperatorRequestResult = {

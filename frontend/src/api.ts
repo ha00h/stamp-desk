@@ -1,4 +1,4 @@
-import type { OperatorRequestBody, OperatorRequestResult, WriteDraftBody } from './types'
+import type { OperatorRequestResult, WriteDraftBody } from './types'
 
 const DEFAULT_TIMEOUT_MS = 60_000
 
@@ -37,10 +37,6 @@ export function jsonBody(data: unknown): RequestInit {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   }
-}
-
-export function operatorRequest(body: OperatorRequestBody) {
-  return api<OperatorRequestResult>('/operator/requests', jsonBody(body))
 }
 
 export function submitWriteDraft(body: WriteDraftBody) {
