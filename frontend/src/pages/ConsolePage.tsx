@@ -11,7 +11,7 @@ import { ProductsView } from '../views/ProductsView'
 import type { ConsoleView, InboxCard, Inventory, ShopInquiry, ShopOrder } from '../types'
 
 export function ConsolePage() {
-  const [view, setView] = useState<ConsoleView>('inbox')
+  const [view, setView] = useState<ConsoleView>('chat')
   const [summary, setSummary] = useState('')
   const [cards, setCards] = useState<InboxCard[]>([])
   const [orders, setOrders] = useState<ShopOrder[] | null>(null)

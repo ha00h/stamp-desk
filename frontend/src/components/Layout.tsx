@@ -3,10 +3,10 @@ import type { ConsoleView } from '../types'
 import { NAV_ICONS, IconPlus, IconShop } from './NavIcons'
 
 const NAV: { id: ConsoleView; label: string }[] = [
-  { id: 'inbox', label: '인박스' },
   { id: 'chat', label: '에이전트' },
-  { id: 'orders', label: '주문' },
-  { id: 'products', label: '상품' },
+  { id: 'inbox', label: '인박스' },
+  { id: 'orders', label: '주문내역' },
+  { id: 'products', label: '상품내역' },
   { id: 'inquiries', label: '문의' },
   { id: 'operator', label: '운영안' },
 ]
