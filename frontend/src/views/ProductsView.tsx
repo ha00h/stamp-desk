@@ -12,79 +12,125 @@ export function ProductsView({ inventory, onAdjust, onCreate }: Props) {
   const [name, setName] = useState('')
   const [price, setPrice] = useState('')
   const [stock, setStock] = useState('')
+  const [showForm, setShowForm] = useState(false)
 
   if (!inventory) {
     return (
-      <div className="panel">
-        <h3>재고 관리</h3>
-        <p>불러오는 중…</p>
-      </div>
+      <main>
+        <div className="panel">
+          <h3>상품 내역</h3>
+          <p>불러오는 중…</p>
+        </div>
+      </main>
     )
   }
 
+  const products = inventory.products
+
   return (
-    <div className="panel">
-      <h3>재고 관리</h3>
-      <p>
-        재고 부족 {inventory.low_stock.length}개 · 품절 {inventory.out_of_stock.length}개
-      </p>
-      <table>
-        <thead>
-          <tr>
-            <th>상품</th>
-            <th>가격</th>
-            <th>재고</th>
-            <th />
-          </tr>
-        </thead>
-        <tbody>
-          {inventory.products.map((p) => (
-            <tr key={p.id}>
-              <td>{p.name}</td>
-              <td>{formatWon(p.price)}</td>
-              <td>{p.stock}개</td>
-              <td>
-                <button onClick={() => onAdjust(p.id, 1)}>+1</button>{' '}
-                <button onClick={() => onAdjust(p.id, -1)}>-1</button>
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <h3 style={{ marginTop: 20 }}>상품 등록</h3>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <input
-          className="field-pill"
-          placeholder="상품명"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-        <input
-          className="field-pill"
-          placeholder="가격"
-          type="number"
-          value={price}
-          onChange={(e) => setPrice(e.target.value)}
-        />
-        <input
-          className="field-pill"
-          placeholder="재고"
-          type="number"
-          value={stock}
-          onChange={(e) => setStock(e.target.value)}
-        />
-        <button
-          className="primary"
-          onClick={() => {
-            onCreate(name, Number(price), Number(stock))
-            setName('')
-            setPrice('')
-            setStock('')
-          }}
-        >
-          등록
-        </button>
+    <main>
+      <div className="panel products-panel">
+        <div className="panel-toolbar">
+          <div className="orders-summary compact">
+            <div className="stat">
+              <span className="stat-label">전체</span>
+              <strong>{products.length}</strong>
+            </div>
+            <div className="stat status-shipped">
+              <span className="stat-label">재고 부족</span>
+              <strong>{inventory.low_stock.length}</strong>
+            </div>
+            <div className="stat status-cancelled">
+              <span className="stat-label">품절</span>
+              <strong>{inventory.out_of_stock.length}</strong>
+            </div>
+          </div>
+          <button type="button" className="primary" onClick={() => setShowForm((v) => !v)}>
+            {showForm ? '닫기' : '상품 등록'}
+          </button>
+        </div>
+
+        {showForm ? (
+          <div className="inline-form">
+            <input
+              className="field-pill"
+              placeholder="상품명"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+            <input
+              className="field-pill"
+              placeholder="가격"
+              type="number"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+            />
+            <input
+              className="field-pill"
+              placeholder="재고"
+              type="number"
+              value={stock}
+              onChange={(e) => setStock(e.target.value)}
+            />
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                if (!name.trim()) return
+                onCreate(name, Number(price) || 0, Number(stock) || 0)
+                setName('')
+                setPrice('')
+                setStock('')
+                setShowForm(false)
+              }}
+            >
+              등록
+            </button>
+          </div>
+        ) : null}
+
+        <p className="source-hint">한판 즐겨봐 샵 API · 실시간</p>
+        {products.length === 0 ? (
+          <p className="empty-hint">등록된 상품이 없습니다.</p>
+        ) : (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>상품명</th>
+                <th>카테고리</th>
+                <th>가격</th>
+                <th>재고</th>
+                <th>조정</th>
+              </tr>
+            </thead>
+            <tbody>
+              {products.map((p) => (
+                <tr key={p.id} className={p.stock === 0 ? 'row-warn' : undefined}>
+                  <td>
+                    <strong>{p.name}</strong>
+                    <div className="mono muted">{p.id.slice(0, 8)}</div>
+                  </td>
+                  <td>{p.category || '—'}</td>
+                  <td>{formatWon(p.price)}</td>
+                  <td>
+                    <span className={p.stock <= 5 ? 'badge status-shipped' : 'badge status-paid'}>
+                      {p.stock}개
+                    </span>
+                  </td>
+                  <td className="row-actions">
+                    <button type="button" onClick={() => onAdjust(p.id, 1)}>
+                      +1
+                    </button>
+                    <button type="button" onClick={() => onAdjust(p.id, -1)}>
+                      −1
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
-    </div>
+    </main>
   )
 }

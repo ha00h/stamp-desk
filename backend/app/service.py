@@ -15,8 +15,68 @@ class InvalidTransition(Exception): pass
 
 def policy(db):
     p = db.one("SELECT * FROM policy WHERE tenant_id=? ORDER BY version DESC LIMIT 1", (TENANT,))
+    if not p:
+        raise InvalidTransition("policy not found")
     p["escalate_keywords"] = json.loads(p["escalate_keywords"])
     return p
+
+
+def save_policy(db, *, auto_refund_limit, exchange_window_days, coupon_max_amount,
+                escalate_keywords, require_evidence, actor="operator"):
+    """Insert a new policy version. Guardrail always reads the latest row."""
+    current = policy(db)
+    try:
+        refund = int(auto_refund_limit)
+        exchange_days = int(exchange_window_days)
+        coupon = int(coupon_max_amount)
+    except (TypeError, ValueError) as e:
+        raise InvalidTransition(f"invalid policy numbers: {e}") from e
+    if refund < 0 or exchange_days < 0 or coupon < 0:
+        raise InvalidTransition("policy amounts/days must be >= 0")
+    if isinstance(escalate_keywords, str):
+        raw = [k.strip() for k in escalate_keywords.replace(",", " ").split() if k.strip()]
+    else:
+        raw = [str(k).strip() for k in (escalate_keywords or []) if str(k).strip()]
+    # de-dupe preserving order
+    keywords = []
+    for k in raw:
+        if k not in keywords:
+            keywords.append(k)
+    evidence = 1 if require_evidence in (True, 1, "1", "true", "True", "yes") else 0
+    new_version = int(current["version"] or 0) + 1
+    pid = uid()
+    db.execute(
+        "INSERT INTO policy VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            pid,
+            TENANT,
+            new_version,
+            now(),
+            refund,
+            exchange_days,
+            coupon,
+            json.dumps(keywords, ensure_ascii=False),
+            evidence,
+        ),
+    )
+    db.audit(
+        TENANT,
+        actor,
+        "policy_updated",
+        "policy",
+        pid,
+        {
+            "version": new_version,
+            "auto_refund_limit": refund,
+            "exchange_window_days": exchange_days,
+            "coupon_max_amount": coupon,
+            "escalate_keywords": keywords,
+            "require_evidence": evidence,
+            "prev_version": current["version"],
+        },
+    )
+    return policy(db)
+
 
 def guardrail(db, inquiry, actions, evidence_ids, amount=0):
     """Returns (risk_level, reasons). Order: red -> yellow -> green."""

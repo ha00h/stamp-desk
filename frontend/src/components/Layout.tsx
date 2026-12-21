@@ -1,13 +1,24 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ConsoleView } from '../types'
+import { NAV_ICONS, IconPlus, IconShop } from './NavIcons'
 
-const NAV: { id: ConsoleView; icon: string; label: string }[] = [
-  { id: 'inbox', icon: '✓', label: '인박스' },
-  { id: 'chat', icon: '✦', label: '에이전트' },
-  { id: 'metrics', icon: '◔', label: '지표' },
-  { id: 'products', icon: '▦', label: '상품' },
-  { id: 'operator', icon: '✎', label: '운영 요청' },
-  { id: 'admin', icon: '⚙', label: '설정' },
+const NAV: { id: ConsoleView; label: string }[] = [
+  { id: 'inbox', label: '인박스' },
+  { id: 'chat', label: '에이전트' },
+  { id: 'orders', label: '주문' },
+  { id: 'products', label: '상품' },
+  { id: 'inquiries', label: '문의' },
+  { id: 'operator', label: '운영안' },
+]
+
+const CHANNELS = [
+  { id: 'hanpan', label: '한판즐겨봐', connected: true },
+]
+
+const CONNECTABLE = [
+  { id: 'naver', label: '네이버' },
+  { id: 'coupang', label: '쿠팡' },
+  { id: 'kakao', label: '카카오' },
 ]
 
 const HEADER: Record<
@@ -24,18 +35,21 @@ const HEADER: Record<
     title: '에이전트',
     subtitle: '자연어로 요청하면 승인 직전 처리안까지 만들어 드립니다.',
   },
-  metrics: {
-    title: '지표',
-    subtitle: '자동 처리율·승인·넘김을 한눈에 봅니다.',
-    showSummary: true,
+  orders: {
+    title: '주문 내역',
+    subtitle: '결제·배송 상태를 한곳에서 정리해 봅니다.',
   },
   products: {
-    title: '상품',
-    subtitle: '재고를 확인하고 바로 조정합니다.',
+    title: '상품 내역',
+    subtitle: '등록된 상품과 재고 현황을 확인합니다.',
+  },
+  inquiries: {
+    title: '문의 게시판',
+    subtitle: '고객 문의를 확인하고 대기·답변을 정리합니다.',
   },
   operator: {
-    title: '운영 요청',
-    subtitle: '자료를 던지면 승인 직전 카드까지 작성합니다.',
+    title: '운영안',
+    subtitle: '쇼핑몰 자동 처리·승인·사람 넘김 규칙을 정리합니다.',
   },
   admin: {
     title: '설정',
@@ -52,34 +66,90 @@ type Props = {
 
 export function Layout({ view, summary, onChangeView, children }: Props) {
   const header = HEADER[view]
+  const [showConnect, setShowConnect] = useState(false)
+
   return (
     <div className="layout">
       <aside className="app-nav">
-        <h1>Stamp Desk</h1>
-        <nav>
-          {NAV.filter((n) => n.id !== 'admin').map((item) => (
+        <div className="nav-brand">
+          <img src="/stamp-mark.jpg" alt="" className="nav-logo" width={40} height={40} />
+          <div className="nav-brand-text">
+            <strong>Stamp</strong>
+            <span>Desk</span>
+          </div>
+        </div>
+
+        <nav className="nav-main">
+          {NAV.map((item) => {
+            const Icon = NAV_ICONS[item.id]
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={view === item.id ? 'active' : undefined}
+                onClick={() => onChangeView(item.id)}
+              >
+                <Icon className="ico" />
+                <span className="nav-label">{item.label}</span>
+              </button>
+            )
+          })}
+        </nav>
+
+        <div className="nav-channels">
+          <div className="nav-section-label">쇼핑몰</div>
+          {CHANNELS.map((ch) => (
             <button
-              key={item.id}
-              className={view === item.id ? 'active' : undefined}
-              onClick={() => onChangeView(item.id)}
+              key={ch.id}
+              type="button"
+              className="nav-channel connected"
+              onClick={() => window.open('https://shop.hyeheaglab.com', '_blank')}
+              title={`${ch.label} 열기`}
             >
-              <span className="ico">{item.icon}</span>
-              {item.label}
+              <IconShop className="ico" />
+              <span className="nav-label">{ch.label}</span>
+              <span className="channel-dot" aria-hidden />
             </button>
           ))}
-          <button type="button" onClick={() => window.open('/shop', '_blank')}>
-            <span className="ico">⌂</span>
-            쇼핑몰
-          </button>
-          <div style={{ flex: 1 }} />
           <button
+            type="button"
+            className="nav-channel add"
+            onClick={() => setShowConnect((v) => !v)}
+            aria-expanded={showConnect}
+          >
+            <IconPlus className="ico" />
+            <span className="nav-label">채널 추가</span>
+          </button>
+          {showConnect ? (
+            <div className="nav-connect-menu">
+              <p>연결할 채널</p>
+              {CONNECTABLE.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="nav-connect-item"
+                  onClick={() => {
+                    setShowConnect(false)
+                    window.alert(`${c.label} 연동은 준비 중입니다.`)
+                  }}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="nav-footer">
+          <button
+            type="button"
             className={view === 'admin' ? 'active' : undefined}
             onClick={() => onChangeView('admin')}
           >
-            <span className="ico">⚙</span>
-            설정
+            <NAV_ICONS.admin className="ico" />
+            <span className="nav-label">설정</span>
           </button>
-        </nav>
+        </div>
       </aside>
       <div className="content">
         <header className="console-header">

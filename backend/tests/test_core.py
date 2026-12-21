@@ -37,6 +37,46 @@ class CoreTest(unittest.TestCase):
         plan = service.create_plan(self.db, inq["id"], "4인입니다", [{"tool": "check_stock"}], [])
         self.assertEqual(plan["risk_level"], "red")
 
+    def test_save_policy_bumps_version_and_guardrail(self):
+        before = service.policy(self.db)
+        updated = service.save_policy(
+            self.db,
+            auto_refund_limit=10000,
+            exchange_window_days=5,
+            coupon_max_amount=5000,
+            escalate_keywords=["보상", "신고", "법적", "고소"],
+            require_evidence=True,
+        )
+        self.assertEqual(updated["version"], before["version"] + 1)
+        self.assertEqual(updated["auto_refund_limit"], 10000)
+        self.assertIn("고소", updated["escalate_keywords"])
+        # new keyword must escalate
+        iid = self.inquiries[0]["id"]
+        self.db.execute(
+            "UPDATE inquiry SET body=?, category=?, status=? WHERE id=?",
+            ("환불 안 되면 고소할 거예요", "refund", "received", iid),
+        )
+        doc = self.db.one("SELECT id FROM document LIMIT 1")["id"]
+        plan = service.create_plan(
+            self.db, iid, "환불", [{"tool": "create_refund"}], [doc], amount=5000
+        )
+        self.assertEqual(plan["risk_level"], "red")
+        # lowered auto refund limit → yellow reason mentions 10000
+        iid2 = self.inquiries[1]["id"]
+        self.db.execute(
+            "UPDATE inquiry SET body=?, category=?, status=? WHERE id=?",
+            ("단순 변심 환불요", "refund", "received", iid2),
+        )
+        plan2 = service.create_plan(
+            self.db, iid2, "환불", [{"tool": "create_refund"}], [doc], amount=15000
+        )
+        self.assertEqual(plan2["risk_level"], "yellow")
+        reasons = plan2["risk_reasons"]
+        if isinstance(reasons, str):
+            import json
+            reasons = json.loads(reasons)
+        self.assertTrue(any("10,000" in r or "10000" in r for r in reasons))
+
 if __name__ == "__main__":
     unittest.main()
 

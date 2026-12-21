@@ -4,17 +4,19 @@ import { Layout } from '../components/Layout'
 import { AdminView } from '../views/AdminView'
 import { AgentView } from '../views/AgentView'
 import { InboxView } from '../views/InboxView'
-import { MetricsView } from '../views/MetricsView'
+import { InquiriesView } from '../views/InquiriesView'
 import { OperatorView } from '../views/OperatorView'
+import { OrdersView } from '../views/OrdersView'
 import { ProductsView } from '../views/ProductsView'
-import type { ConsoleView, InboxCard, Inventory, Metrics } from '../types'
+import type { ConsoleView, InboxCard, Inventory, ShopInquiry, ShopOrder } from '../types'
 
 export function ConsolePage() {
   const [view, setView] = useState<ConsoleView>('inbox')
   const [summary, setSummary] = useState('')
   const [cards, setCards] = useState<InboxCard[]>([])
-  const [metrics, setMetrics] = useState<Metrics | null>(null)
+  const [orders, setOrders] = useState<ShopOrder[] | null>(null)
   const [inventory, setInventory] = useState<Inventory | null>(null)
+  const [inquiries, setInquiries] = useState<ShopInquiry[] | null>(null)
 
   const refreshInbox = useCallback(async () => {
     const [list, s] = await Promise.all([
@@ -29,8 +31,13 @@ export function ConsolePage() {
     setInventory(await api<Inventory>('/admin/inventory'))
   }, [])
 
-  const refreshMetrics = useCallback(async () => {
-    setMetrics(await api<Metrics>('/metrics/daily'))
+  const refreshOrders = useCallback(async () => {
+    setOrders(await api<ShopOrder[]>('/admin/orders'))
+  }, [])
+
+  const refreshInquiries = useCallback(async () => {
+    const r = await api<{ inquiries: ShopInquiry[] }>('/admin/inquiries')
+    setInquiries(r.inquiries)
   }, [])
 
   useEffect(() => {
@@ -38,9 +45,10 @@ export function ConsolePage() {
   }, [refreshInbox])
 
   useEffect(() => {
-    if (view === 'metrics') void refreshMetrics()
+    if (view === 'orders') void refreshOrders()
     if (view === 'products') void refreshProducts()
-  }, [view, refreshMetrics, refreshProducts])
+    if (view === 'inquiries') void refreshInquiries()
+  }, [view, refreshOrders, refreshProducts, refreshInquiries])
 
   async function decide(planId: string, decision: 'approve' | 'reject' | 'edit') {
     await api(
@@ -58,7 +66,7 @@ export function ConsolePage() {
     <Layout view={view} summary={summary} onChangeView={setView}>
       {view === 'inbox' && <InboxView cards={cards} onDecide={decide} />}
       {view === 'chat' && <AgentView onDecide={decide} onRefresh={refreshInbox} />}
-      {view === 'metrics' && <MetricsView metrics={metrics} />}
+      {view === 'orders' && <OrdersView orders={orders} />}
       {view === 'products' && (
         <ProductsView
           inventory={inventory}
@@ -72,7 +80,13 @@ export function ConsolePage() {
           }}
         />
       )}
-      {view === 'operator' && <OperatorView onDecide={decide} />}
+      {view === 'inquiries' && (
+        <InquiriesView
+          inquiries={inquiries}
+          onGoAgent={() => setView('chat')}
+        />
+      )}
+      {view === 'operator' && <OperatorView />}
       {view === 'admin' && <AdminView onInboxRefresh={refreshInbox} />}
     </Layout>
   )

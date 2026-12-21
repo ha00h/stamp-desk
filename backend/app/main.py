@@ -1,6 +1,6 @@
 """FastAPI entrypoint. Run: uvicorn app.main:app --reload (from backend/)"""
 import json
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
@@ -117,6 +117,31 @@ def admin_documents():
 def admin_policy():
     return service.policy(db)
 
+
+class PolicyIn(BaseModel):
+    auto_refund_limit: int
+    exchange_window_days: int
+    coupon_max_amount: int
+    escalate_keywords: List[str] = []
+    require_evidence: bool = True
+
+
+@app.post("/admin/policy")
+def admin_policy_save(body: PolicyIn):
+    """Bump policy version; next guardrail reads the new row."""
+    try:
+        return service.save_policy(
+            db,
+            auto_refund_limit=body.auto_refund_limit,
+            exchange_window_days=body.exchange_window_days,
+            coupon_max_amount=body.coupon_max_amount,
+            escalate_keywords=body.escalate_keywords,
+            require_evidence=body.require_evidence,
+            actor="operator",
+        )
+    except service.InvalidTransition as e:
+        raise HTTPException(400, str(e)) from e
+
 @app.get("/inquiries/{inquiry_id}/reply")
 def inquiry_reply(inquiry_id: str):
     inquiry = db.one("SELECT * FROM inquiry WHERE id=?", (inquiry_id,))
@@ -190,30 +215,105 @@ class ProductIn(BaseModel):
 
 @app.post("/admin/products")
 def create_product(body: ProductIn):
-    pid = uid()
-    db.execute("INSERT INTO product VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-               (pid, TENANT, body.name, body.price, body.stock, body.players_min,
-                body.players_max, body.play_time, body.weight, body.category, None))
-    # 상품 등록 시 RAG 근거 문서도 함께 만든다 (어댑터 동기화 지점)
-    db.execute("INSERT INTO document VALUES (?,?,?,?,?)",
-               (uid(), TENANT, f"{body.name} 상품 설명",
-                f"{body.name} {body.players_min}~{body.players_max}인 {body.play_time}분 난이도 {body.weight} {body.category} 재고 {body.stock}개 가격 {body.price}원", "product"))
-    db.audit(TENANT, "operator", "product_created", "product", pid, {"name": body.name})
-    return db.one("SELECT * FROM product WHERE id=?", (pid,))
+    """Register on live shop via adapter (not local seed DB)."""
+    from . import adapter
+    try:
+        result = adapter.execute_tool(
+            "register_product",
+            {
+                "name": body.name,
+                "price": body.price,
+                "stock": body.stock,
+                "category": body.category,
+            },
+        )
+    except adapter.AdapterError as e:
+        raise HTTPException(502, f"shop product create failed: {e}") from e
+    db.audit(TENANT, "operator", "product_created", "product", str(result.get("id") if isinstance(result, dict) else ""), {"name": body.name, "source": "adapter"})
+    return result
 
 @app.post("/admin/products/{product_id}/stock")
 def adjust_stock(product_id: str, payload: dict):
+    """Adjust stock on live shop via adapter."""
+    from . import adapter
     delta = int(payload.get("delta", 0))
-    db.execute("UPDATE product SET stock=MAX(stock+?,0) WHERE id=?", (delta, product_id))
-    db.audit(TENANT, "operator", "stock_adjusted", "product", product_id, {"delta": delta})
-    return db.one("SELECT * FROM product WHERE id=?", (product_id,))
+    try:
+        result = adapter.execute_tool("adjust_stock", {"product_id": product_id, "delta": delta})
+    except adapter.AdapterError as e:
+        raise HTTPException(502, f"shop stock adjust failed: {e}") from e
+    db.audit(TENANT, "operator", "stock_adjusted", "product", product_id, {"delta": delta, "source": "adapter"})
+    return result
 
 @app.get("/admin/inventory")
 def inventory():
-    rows = db.all("SELECT * FROM product ORDER BY stock")
-    return {"products": rows,
-            "low_stock": [r for r in rows if r["stock"] <= 5],
-            "out_of_stock": [r for r in rows if r["stock"] == 0]}
+    """Live shop catalog (public + hidden) via adapter."""
+    from . import adapter
+    try:
+        rows, meta = adapter.list_products({"visible": -1})
+    except adapter.AdapterError as e:
+        raise HTTPException(502, f"shop inventory unreachable: {e}") from e
+    products = sorted(rows, key=lambda r: int(r.get("stock") or 0))
+    return {
+        "products": products,
+        "low_stock": [r for r in products if int(r.get("stock") or 0) <= 5],
+        "out_of_stock": [r for r in products if int(r.get("stock") or 0) == 0],
+        "source": "adapter",
+        "http": meta.get("http"),
+    }
+
+@app.get("/admin/orders")
+def admin_orders(limit: int = 100):
+    """Live shop orders via adapter for console 주문 내역."""
+    from . import adapter
+    try:
+        rows, meta = adapter.list_orders()
+    except adapter.AdapterError as e:
+        raise HTTPException(502, f"shop orders unreachable: {e}") from e
+    out = []
+    for r in rows[: max(1, min(limit, 500))]:
+        items = r.get("items") if isinstance(r.get("items"), list) else []
+        first_pid = None
+        if items and isinstance(items[0], dict):
+            first_pid = items[0].get("product_id")
+        out.append({
+            "id": r.get("id"),
+            "customer_ref": r.get("customer_ref") or "",
+            "product_id": first_pid or r.get("product_id"),
+            "product_name": r.get("product_name") or "",
+            "amount": int(r.get("total") or r.get("amount") or 0),
+            "status": r.get("status") or "",
+            "tracking_no": r.get("tracking_no"),
+            "ordered_at": r.get("ordered_at"),
+            "source": "adapter",
+        })
+    return out
+
+@app.get("/admin/inquiries")
+def admin_inquiries(status: Optional[str] = None, limit: int = 200):
+    """Live shop customer inquiries via adapter for 문의 게시판."""
+    from . import adapter
+    filters = {}
+    if status and status.strip():
+        filters["status"] = status.strip()
+    try:
+        rows, meta = adapter.list_inquiries(filters or None)
+    except adapter.AdapterError as e:
+        raise HTTPException(502, f"shop inquiries unreachable: {e}") from e
+    out = []
+    for r in rows[: max(1, min(limit, 500))]:
+        ans = r.get("answer")
+        out.append({
+            "id": r.get("id"),
+            "customer_ref": r.get("customer_ref") or "",
+            "title": r.get("title") or "",
+            "body": r.get("body") or "",
+            "status": r.get("status") or "",
+            "answer": (str(ans).strip() if ans is not None and str(ans).strip() else None),
+            "created_at": r.get("created_at"),
+            "channel": r.get("channel"),
+            "source": "adapter",
+        })
+    return {"inquiries": out, "source": "adapter", "http": meta.get("http"), "count": len(out)}
 
 class OperatorIn(BaseModel):
     name: str; price: int; stock: int = 0; category: str = "가족"
@@ -323,6 +423,17 @@ if FRONTEND_DIST.exists():
 @app.get("/")
 def index():
     return _spa_index()
+
+
+@app.get("/favicon.svg")
+@app.get("/stamp-mark.jpg")
+@app.get("/icons.svg")
+def frontend_public(request: Request):
+    name = request.url.path.lstrip("/")
+    path = FRONTEND_DIST / name
+    if not path.is_file():
+        raise HTTPException(404)
+    return FileResponse(path)
 
 
 @app.get("/shop")

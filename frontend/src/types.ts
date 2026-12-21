@@ -179,4 +179,33 @@ export type ChatHistoryTurn = {
   content: string
 }
 
-export type ConsoleView = 'inbox' | 'chat' | 'metrics' | 'products' | 'operator' | 'admin'
+export type ConsoleView =
+  | 'inbox'
+  | 'chat'
+  | 'orders'
+  | 'products'
+  | 'inquiries'
+  | 'operator'
+  | 'admin'
+
+export type ShopOrder = {
+  id: string
+  customer_ref: string
+  product_id: string | null
+  product_name?: string | null
+  amount: number
+  status: string
+  tracking_no: string | null
+  ordered_at: string | null
+}
+
+export type ShopInquiry = {
+  id: string
+  customer_ref: string
+  title: string
+  body: string
+  status: string
+  answer: string | null
+  created_at: string | null
+  channel?: string | null
+}

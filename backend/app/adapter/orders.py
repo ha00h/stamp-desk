@@ -8,9 +8,11 @@ COLUMNS = (
     "customer_ref",
     "status",
     "total",
+    "amount",
     "tracking_no",
     "ordered_at",
     "product_name",
+    "product_id",
 )
 ORDER_COLUMNS = COLUMNS
 LIST_COLUMN_KEYS = COLUMNS
@@ -90,12 +92,20 @@ def _enrich_row(row: dict) -> dict:
         nm = (it.get("product_name") or "").strip()
         if nm and nm not in names:
             names.append(nm)
+        if not r.get("product_id") and it.get("product_id"):
+            r["product_id"] = it.get("product_id")
     if names and not r.get("product_name"):
         r["product_name"] = ", ".join(names)
     elif not r.get("product_name"):
         r["product_name"] = ""
     if r.get("ordered_at") and not r.get("created_at"):
         r["created_at"] = r.get("ordered_at")
+    # total → amount alias for Desk console
+    if r.get("amount") is None and r.get("total") is not None:
+        try:
+            r["amount"] = int(r.get("total") or 0)
+        except (TypeError, ValueError):
+            r["amount"] = r.get("total")
     return r
 
 
